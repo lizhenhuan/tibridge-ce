@@ -446,3 +446,112 @@ func TestNewTaskInitializesEmptyTiDB(t *testing.T) {
 		t.Fatalf("unexpected progress error: %v / %v", err, progress["checkpoint_error"])
 	}
 }
+
+// missingMappedTargetTables decides the user-visible "target table is missing"
+// message before a task starts. The mysql/tidb branch queries
+// information_schema.TABLES, so it must honour both outcomes and must not report
+// a table as missing when the query itself fails.
+func TestMissingMappedTargetTablesMySQLFamilyReportsMissingAndPresent(t *testing.T) {
+	for _, engine := range []string{"mysql", "tidb"} {
+		t.Run(engine, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ctx := t.Context()
+			conn, err := db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			task := Task{TargetEngine: engine, Objects: []Object{
+				{Source: "db.present", TargetSchema: "db", TargetTable: "present"},
+				{Source: "db.absent", TargetSchema: "db", TargetTable: "absent"},
+			}}
+			mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM information_schema.TABLES").
+				WithArgs("db", "present").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+			mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM information_schema.TABLES").
+				WithArgs("db", "absent").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+			missing, err := missingMappedTargetTables(ctx, conn, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(missing) != 1 || missing[0] != "db.absent" {
+				t.Fatalf("expected only db.absent to be missing, got %+v", missing)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A failing catalog query must surface as an error, never as "table missing":
+// mappedTargetTablesCheck reports the two cases with different severities.
+func TestMissingMappedTargetTablesSurfacesCatalogErrors(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	task := Task{TargetEngine: "mysql", Objects: []Object{
+		{Source: "db.orders", TargetSchema: "db", TargetTable: "orders"},
+	}}
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM information_schema.TABLES").
+		WithArgs("db", "orders").
+		WillReturnError(errors.New("dial tcp: connection refused"))
+	missing, err := missingMappedTargetTables(ctx, conn, task)
+	if err == nil {
+		t.Fatalf("catalog error was swallowed, missing=%+v", missing)
+	}
+	if missing != nil {
+		t.Fatalf("a failed query must not report missing tables, got %+v", missing)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mappedTargetTablesCheck is the check a task start surfaces. A present set is
+// OK; a missing set keeps OK false and names the tables.
+func TestMappedTargetTablesCheckDistinguishesMissingFromPresent(t *testing.T) {
+	newCheck := func(t *testing.T, counts []int) Check {
+		t.Helper()
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		ctx := t.Context()
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		task := Task{TargetEngine: "mysql", Objects: []Object{
+			{Source: "db.orders", TargetSchema: "db", TargetTable: "orders"},
+			{Source: "db.items", TargetSchema: "db", TargetTable: "items"},
+		}}
+		for _, count := range counts {
+			mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM information_schema.TABLES").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(count))
+		}
+		return mappedTargetTablesCheck(ctx, conn, task, "secret")
+	}
+	if check := newCheck(t, []int{1, 1}); !check.OK || !strings.Contains(check.Detail, "均已存在") {
+		t.Fatalf("present targets reported as a problem: %+v", check)
+	}
+	check := newCheck(t, []int{1, 0})
+	if check.OK || !strings.Contains(check.Detail, "db.items") || strings.Contains(check.Detail, "db.orders") {
+		t.Fatalf("missing target not reported precisely: %+v", check)
+	}
+}
