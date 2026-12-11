@@ -109,7 +109,7 @@ func TestExistingTaskIdentityRoundTripWithCredentialCollision(t *testing.T) {
 			const targetCredential = "encoded%40@credential"
 			// A MySQL-family target makes create() open a real checkpoint connection to
 			// the target. This test only exercises identity and redaction, so target a
-		// non-MySQL engine to keep it hermetic.
+			// non-MySQL engine to keep it hermetic.
 			task := ticdc.Task{ID: id, Name: "existing task", Engine: "mysql", TargetEngine: "postgres", Objects: []ticdc.Object{obj},
 				Source: ticdc.Endpoint{Address: "127.0.0.1:1", User: "test", Password: secret},
 				Target: ticdc.Endpoint{Address: "127.0.0.1:1", User: "test", Database: "dst", Password: targetCredential}}

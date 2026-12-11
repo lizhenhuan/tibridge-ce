@@ -123,6 +123,11 @@ func TestSQLServerUnicodeTargetChecksReportsCatalogFailure(t *testing.T) {
 	if !strings.Contains(checks[0].Detail, "未能完成 app.down 的目录检查") {
 		t.Fatalf("failure detail does not name the object: %q", checks[0].Detail)
 	}
+	// A catalog read failure must stay a non-blocking warning; if it ever becomes
+	// an error the start path silently changes behaviour.
+	if !checks[0].OK || checks[0].Level != CheckWarning {
+		t.Fatalf("catalog failure must stay a warning, got OK=%v Level=%q", checks[0].OK, checks[0].Level)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
