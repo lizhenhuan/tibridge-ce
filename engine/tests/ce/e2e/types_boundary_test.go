@@ -133,4 +133,3 @@ func quoteIdent(name string) string { return "`" + name + "`" }
 func uniqueName(prefix string) string {
 	return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
 }
-

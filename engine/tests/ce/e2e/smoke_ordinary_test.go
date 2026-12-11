@@ -205,4 +205,3 @@ func seedBaseline(ctx context.Context, db *sql.DB, orders string, rows int) erro
 	}
 	return nil
 }
-

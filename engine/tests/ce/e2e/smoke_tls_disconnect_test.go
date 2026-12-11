@@ -155,11 +155,11 @@ func TestSmokeTargetDisconnect(t *testing.T) {
 		t.Fatalf("target diverged after reconnect: %v", err)
 	}
 	if err := project.WriteReport("smoke-disconnect", map[string]any{
-		"summary": summary,
+		"summary":            summary,
 		"connections_closed": closed,
-		"refused": proxy.Refusals(),
-		"same_process": pidBefore == worker.PID(),
-		"tls_gap": "verify-full rejection is not covered by this port; see README",
+		"refused":            proxy.Refusals(),
+		"same_process":       pidBefore == worker.PID(),
+		"tls_gap":            "verify-full rejection is not covered by this port; see README",
 	}); err != nil {
 		t.Fatalf("write report: %v", err)
 	}

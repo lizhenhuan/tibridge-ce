@@ -184,11 +184,11 @@ func login(ctx context.Context, client *http.Client, base string) (string, error
 func createOrdinaryTask(ctx context.Context, client *http.Client, base, token string, lab *Lab) (string, error) {
 	schema := uniqueName("e2e_web")
 	payload := map[string]any{
-		"name":     schema,
-		"engine":   "mysql",
+		"name":         schema,
+		"engine":       "mysql",
 		"capture_mode": "snapshot",
-		"source":   map[string]string{"address": "127.0.0.1:3306", "user": "root"},
-		"target":   map[string]string{"address": "127.0.0.1:3306", "user": "root"},
+		"source":       map[string]string{"address": "127.0.0.1:3306", "user": "root"},
+		"target":       map[string]string{"address": "127.0.0.1:3306", "user": "root"},
 		"objects": []map[string]string{{
 			"source":        schema + ".orders",
 			"kind":          "table",

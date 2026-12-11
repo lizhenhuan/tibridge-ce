@@ -113,4 +113,3 @@ func trimTable(qualified string) string {
 	}
 	return qualified
 }
-

@@ -254,4 +254,3 @@ func startWebServer(ctx context.Context, lab *Compose) (string, func(), error) {
 	}
 	return base, stop, nil
 }
-
