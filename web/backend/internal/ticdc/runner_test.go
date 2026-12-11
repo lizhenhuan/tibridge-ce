@@ -1217,6 +1217,15 @@ func TestChaosProxyConfigurationIsTestOnlyAndLoopback(t *testing.T) {
 	if err := validateTask(&task); err == nil {
 		t.Fatal("production task accepted a chaos proxy")
 	}
+	if CommunityEdition {
+		// CE has no chaos proxy at all: validateEditionTask rejects it before the
+		// test-only and loopback rules can apply, so TestOnly must not unlock it.
+		task.TestOnly = true
+		if err := validateTask(&task); err == nil {
+			t.Fatal("CE build accepted a chaos proxy on a test-only task")
+		}
+		return
+	}
 	task.TestOnly = true
 	if err := validateTask(&task); err != nil {
 		t.Fatalf("safe test proxy rejected: %s", err)

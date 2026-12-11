@@ -67,8 +67,11 @@ func TestCommunityOrdinaryTasksWithoutLicense(t *testing.T) {
 	if out := request(http.MethodGet, "/sync/tasks", "", ""); out.Code != http.StatusOK || out.Body.String() != index {
 		t.Errorf("SPA navigation: got %d %s, want the index", out.Code, out.Body.String())
 	}
-	const body = `{"id":"%s","name":"CE task","engine":"mysql","source":{"address":"127.0.0.1:3306","user":"root","password":"sample-source-pass"},"target":{"address":"127.0.0.1:4000","user":"root","password":"sample-target-pass"},"objects":[{"source":"db.orders","kind":"%s","target_schema":"db","target_table":"%s"}]}`
-	const oracle = `{"id":"%s","name":"CE Oracle","engine":"oracle","source":{"address":"127.0.0.1:1521","user":"reader","password":"sample-source-pass","service":"ORCLCDB"},"target":{"address":"127.0.0.1:4000","user":"root"},"objects":[{"source":"APP.ORDERS","kind":"table","target_schema":"db","target_table":"oracle_orders"}]%s}`
+	// The target is a non-MySQL engine on purpose: a MySQL-family target makes
+	// task creation open a real checkpoint connection to the target, and this test
+	// must stay hermetic. The CE admission behaviour under test is target-agnostic.
+	const body = `{"id":"%s","name":"CE task","engine":"mysql","source":{"address":"127.0.0.1:3306","user":"root","password":"sample-source-pass"},"target_engine":"postgres","target":{"address":"127.0.0.1:1","user":"test","database":"dst","password":"sample-target-pass"},"objects":[{"source":"db.orders","kind":"%s","target_schema":"db","target_table":"%s"}]}`
+	const oracle = `{"id":"%s","name":"CE Oracle","engine":"oracle","source":{"address":"127.0.0.1:1521","user":"reader","password":"sample-source-pass","service":"ORCLCDB"},"target_engine":"postgres","target":{"address":"127.0.0.1:1","user":"test","database":"dst"},"objects":[{"source":"APP.ORDERS","kind":"table","target_schema":"db","target_table":"oracle_orders"}]%s}`
 	const datafile = `,"datafile":{"dir":"/not-an-export"}`
 	for _, test := range []struct {
 		method, path, token, body string
@@ -99,6 +102,9 @@ func TestCommunityOrdinaryTasksWithoutLicense(t *testing.T) {
 		{http.MethodGet, "/api/ticdc/datafile/browse?path=/", session.Token, "", http.StatusNotImplemented},
 		{http.MethodGet, "/api/ticdc/datafile/inspect?dir=/", session.Token, "", http.StatusNotImplemented},
 		{http.MethodGet, "/api/ticdc/datafile/exports", session.Token, "", http.StatusNotImplemented},
+		// CE answers these with the 501 stub. The ordinary Oracle task is admitted, so
+		// the /tasks/{id}/datafile lookup resolves it and reaches the stub; only the
+		// physical-datafile variant is rejected at creation.
 		{http.MethodGet, "/api/ticdc/tasks/ordinary_oracle/datafile", session.Token, "", http.StatusNotImplemented},
 		{http.MethodPost, "/api/ticdc/tasks/ordinary_oracle/datafile", session.Token, `{ "enabled": true, "dir": "/not-an-export" }`, http.StatusNotImplemented},
 		{http.MethodGet, "/api/ticdc/tasks/ordinary_oracle/datafile-kit", session.Token, "", http.StatusNotImplemented},

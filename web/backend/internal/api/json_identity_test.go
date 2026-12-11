@@ -107,9 +107,12 @@ func TestExistingTaskIdentityRoundTripWithCredentialCollision(t *testing.T) {
 			id := "sync_" + secret + "_orders"
 			obj := ticdc.Object{Source: "db." + secret + "_orders", Kind: kind, TargetSchema: secret + "_dst", TargetTable: "orders", Key: []string{"id"}}
 			const targetCredential = "encoded%40@credential"
-			task := ticdc.Task{ID: id, Name: "existing task", Engine: "mysql", Objects: []ticdc.Object{obj},
+			// A MySQL-family target makes create() open a real checkpoint connection to
+			// the target. This test only exercises identity and redaction, so target a
+		// non-MySQL engine to keep it hermetic.
+			task := ticdc.Task{ID: id, Name: "existing task", Engine: "mysql", TargetEngine: "postgres", Objects: []ticdc.Object{obj},
 				Source: ticdc.Endpoint{Address: "127.0.0.1:1", User: "test", Password: secret},
-				Target: ticdc.Endpoint{Address: "127.0.0.1:1", User: "test", Password: targetCredential}}
+				Target: ticdc.Endpoint{Address: "127.0.0.1:1", User: "test", Database: "dst", Password: targetCredential}}
 			for _, phase := range []string{"created", "reloaded"} {
 				t.Run(phase, func(t *testing.T) {
 					ctx, cancel := context.WithCancel(context.Background())
