@@ -555,3 +555,34 @@ func TestMappedTargetTablesCheckDistinguishesMissingFromPresent(t *testing.T) {
 		t.Fatalf("missing target not reported precisely: %+v", check)
 	}
 }
+
+// missingSQLServerTargets backs the SQL Server target-table check. Its error
+// branch is what separates "the table is absent" from "the catalog could not be
+// read": the caller renders the error as its own check, so the query failure
+// must be returned, never folded into the missing list.
+func TestMissingSQLServerTargetsSurfacesCatalogErrors(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	objects := []Object{{Source: "APP.ORDERS", TargetSchema: "app", TargetTable: "orders"}}
+	mock.ExpectQuery("FROM sys.tables").WithArgs("app", "orders").
+		WillReturnError(errors.New("unable to open tcp connection with host 'sqlserver.test': dial tcp: connection refused"))
+	missing, err := missingSQLServerTargets(ctx, conn, objects)
+	if err == nil {
+		t.Fatalf("catalog error was swallowed, missing=%+v", missing)
+	}
+	if missing != nil {
+		t.Fatalf("a failed query must not be reported as missing tables, got %+v", missing)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
