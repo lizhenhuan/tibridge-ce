@@ -83,7 +83,8 @@ docker compose -p "$project" -f tests/ce/ordinary-tables/compose.yaml --profile 
 
 ## 已知限制
 
-- **本机无 Go 工具链，本目录未编译验证**。首次运行前需在有 Go 的环境执行 `go vet ./tests/ce/e2e`。
-- `smoke_ordinary_test.go` 的 Oracle / SQL Server 路由需要 `godror` / `mssql` 驱动，当前 `sourceClient` 会返回明确错误而不是静默跳过——**这两条路由尚未可用**。
+- **编译验证**：已在完整 Go 1.26.8 上执行 `go vet -tags tibridge_ce ./tests/ce/e2e`（零输出、exit 0）与 `go test -tags tibridge_ce ./tests/ce/e2e -run TestAssert`（10/10 通过）。注意 `/usr/local/go` 可能是残缺安装，请用完整工具链（如 `/opt/go1.26.8`）。
+- **容器内 `localhost` 解析**：部分容器 `/etc/hosts` 为空或只有 `::1 localhost`，`localhost` 会被解析到连不上的 IPv6 地址，导致 `docker compose` / Vite 等挂死；先确认 `getent hosts localhost` 同时有 `127.0.0.1 localhost`，没有就补上。
+- `smoke_ordinary_test.go` 的 Oracle / SQL Server 路由**尚未实现**：本套只带 MySQL 协议客户端，这两条路由会以 `t.Skip` 明确跳过。启用前需补 `godror` / `mssql` 驱动与方言化的 fixture 建表。
 - `smoke_tls_disconnect_test.go` 只移植了断连一半；`verify-full` 证书拒绝需要 openssl 夹具，报告中以 `tls_gap` 字段显式记录，未静默丢弃。
 - `smoke_web_test.go` 依赖 Web 二进制的环境变量名（`DBNGINX_WEB_TICDC_BINARY` / `DBNGINX_WEB_TICDC_DATA_DIR` / `INITIAL_ADMIN_*`）与 `deploy/docker/docker-compose.yaml` 一致；若改名需同步。

@@ -40,6 +40,13 @@ func TestSmokeOrdinaryTableRoutes(t *testing.T) {
 		route := route
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
+			// This suite only ships the MySQL-protocol client. Connecting to an
+			// Oracle (1521) or SQL Server (1433) port with it fails with a
+			// protocol error that looks like a broken database, so skip with an
+			// explicit reason until a dialect client is wired in.
+			if route.source == "oracle" || route.source == "mssql" {
+				t.Skipf("route %s needs a %s driver; see README", route.name, route.source)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 			defer cancel()
 			project := Compose{
