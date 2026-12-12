@@ -305,10 +305,11 @@ test('the compare pagination reports the visible range only when rows exist', ()
   assert.match(nav, /:disabled="comparePage >= comparePageCount" @click="changeComparePage\(comparePage \+ 1\)"/);
 });
 
-test('the compare stats cards show a dash until the task list has been read', () => {
-  const stats = block('<div v-if="compareStats.all" class="sync-stats">', '<div class="sync-card">');
-  assert.match(stats, /\{\{ tasksLoaded \? compareStats\.all : '—' \}\}/);
-  assert.match(stats, /\{\{ tasksLoaded \? compareStats\.equal : '—' \}\}/);
-  assert.match(stats, /\{\{ tasksLoaded \? compareStats\.different : '—' \}\}/);
-  assert.match(stats, /\{\{ tasksLoaded \? compareStats\.running : '—' \}\}/);
+test('the compare stats cards wait for the completed task read', () => {
+  const stats = block('<div v-if="compareStats.all && tasksLoaded" class="sync-stats">', '<div class="sync-card">');
+  assert.match(stats, /\{\{ compareStats\.all \}\}/);
+  assert.match(stats, /\{\{ compareStats\.equal \}\}/);
+  assert.match(stats, /\{\{ compareStats\.different \}\}/);
+  assert.match(stats, /\{\{ compareStats\.running \}\}/);
+  assert.doesNotMatch(stats, /tasksLoaded \?/);
 });

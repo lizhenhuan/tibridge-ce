@@ -3484,14 +3484,14 @@ onUnmounted(() => {
     </template>
 
     <template v-if="mode === 'compare'">
-      <div v-if="compareStats.all" class="sync-stats">
-        <article><small>同步任务</small><strong>{{ tasksLoaded ? compareStats.all : '—' }}</strong><span>表映射任务</span></article>
-        <article><small>范围内一致</small><strong class="ok">{{ tasksLoaded ? compareStats.equal : '—' }}</strong><span>最近一次校验确认的范围</span></article>
-        <article><small>发现差异</small><strong class="warn">{{ tasksLoaded ? compareStats.different : '—' }}</strong><span>从任务打开差异结果</span></article>
-        <article><small>校验或修复中</small><strong>{{ tasksLoaded ? compareStats.running : '—' }}</strong><span>可查看当前执行进度</span></article>
+      <div v-if="compareStats.all && tasksLoaded" class="sync-stats">
+        <article><small>同步任务</small><strong>{{ compareStats.all }}</strong><span>表映射任务</span></article>
+        <article><small>范围内一致</small><strong class="ok">{{ compareStats.equal }}</strong><span>最近一次校验确认的范围</span></article>
+        <article><small>发现差异</small><strong class="warn">{{ compareStats.different }}</strong><span>从任务打开差异结果</span></article>
+        <article><small>校验或修复中</small><strong>{{ compareStats.running }}</strong><span>可查看当前执行进度</span></article>
       </div>
       <div class="sync-card">
-        <div class="sync-card-head"><div><strong>任务校验</strong><small>按任务选择对象。校验只读取数据，修复需单独确认。</small></div><div v-if="compareStats.all || comparePageTotal || compareRows.length || compareSearch">
+        <div class="sync-card-head"><div><strong>任务校验</strong><small>按任务选择对象。校验只读取数据，修复需单独确认。</small></div><div v-if="tasksLoaded && (compareStats.all || comparePageTotal || compareRows.length || compareSearch)">
           <input v-model="compareSearch" placeholder="搜索任务或数据库地址" aria-label="搜索校验任务或数据库地址" />
           <button class="sync-button" :disabled="pendingComparePageQuery === comparePageQuery" @click="loadTasks(true)"><RefreshCw :size="14" /> {{ pendingComparePageQuery === comparePageQuery ? '读取中…' : '刷新' }}</button>
         </div></div>
