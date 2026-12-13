@@ -37,7 +37,6 @@ type Controller struct {
 	metricsMu          sync.RWMutex
 	metricsConfigMu    sync.Mutex
 	statisticsMu       sync.Mutex
-	writeCountersMu    sync.Mutex
 	statisticsSlots    chan struct{}
 	statisticsFailures map[string]int
 	statisticsRetryAt  map[string]time.Time
@@ -576,7 +575,7 @@ func (c *Controller) Progress(ctx context.Context, id string) (map[string]interf
 	if nativeTiDBTask(t) {
 		native, _ = readNativeState(c.store.path(id, "tidb-native.json"))
 	}
-	stages := taskStageProgress(t, c.taskLogStatistics(t), phases, native)
+	stages := taskStageProgress(t, c.taskLogStatistics(t), phases, native, ck...)
 	secrets := taskSecrets(c.store, id)
 	for source, result := range stages.Results {
 		result.Reason = RedactPublicText(result.Reason, secrets...)

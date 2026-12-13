@@ -107,8 +107,11 @@ func taskBinaryChecks(ctx context.Context, binary string, task Task) (checks []C
 		}
 	}
 	required.sync = append(required.sync, "error-stuck-duration")
-	if task.Engine == "mysql" && task.MySQLFailoverServerUUIDs != "" {
-		required.sync = append(required.sync, "mysql-consistent-snapshot", "mysql-failover-server-uuids", "mysql-gtid-state-dir")
+	if task.Engine == "mysql" && (CommunityEdition && taskHasKind(task, "table") || task.MySQLFailoverServerUUIDs != "") {
+		required.sync = append(required.sync, "mysql-consistent-snapshot")
+		if task.MySQLFailoverServerUUIDs != "" {
+			required.sync = append(required.sync, "mysql-failover-server-uuids", "mysql-gtid-state-dir")
+		}
 	}
 
 	if task.ObjectFailurePolicy == "isolate" {
@@ -237,7 +240,7 @@ func (r *runner) capturePreflight(ctx context.Context, task Task) (Preflight, er
 	if taskWatermark(task) || taskSnapshotOnly(task) {
 		sourceResult = directReadPreflight(ctx, task.Engine, source, taskSnapshotOnly(task))
 	} else {
-		sourceResult = sourcePreflight(ctx, task.Engine, source, oracleDictionaryNeedsStandbyProof(task))
+		sourceResult = sourcePreflight(ctx, task, source)
 	}
 	result.oracleReadOnlyStandby = sourceResult.oracleReadOnlyStandby
 	redactChecks(sourceResult.Checks, source.Password)

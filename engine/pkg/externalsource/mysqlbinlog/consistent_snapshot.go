@@ -59,6 +59,14 @@ func runConsistentSnapshot(ctx context.Context, cfg Config, start externalsource
 	if err := setup.Err(); err != nil {
 		return err
 	}
+	if cfg.History != nil {
+		// openSnapshotReaders verified these definitions under the same write
+		// barrier as the binlog position. Persist them before the first marker,
+		// including when reconciliation establishes a replacement read view.
+		if err := cfg.History.Save(setup, boundary.file, boundary.pos, cfg.Tables); err != nil {
+			return err
+		}
+	}
 	cfg.snapshotClock = boundary.clock
 	file, err := os.CreateTemp("", "ticdc-mysql-snapshot-*")
 	if err != nil {
@@ -132,10 +140,10 @@ func runConsistentSnapshot(ctx context.Context, cfg Config, start externalsource
 	if cfg.Heartbeat <= 0 || cfg.Heartbeat > heartbeatInterval {
 		cfg.Heartbeat = heartbeatInterval
 	}
-	go func() {
-		finished <- stream(captureCtx, &cfg, boundary.file, boundary.pos, 0, &flow{sink: q, budget: flowBudget})
+	go func(streamCfg Config) {
+		finished <- stream(captureCtx, &streamCfg, boundary.file, boundary.pos, 0, &flow{sink: q, budget: flowBudget})
 		cancel()
-	}()
+	}(cfg)
 	defer func() {
 		cancel()
 		captureErr := <-finished

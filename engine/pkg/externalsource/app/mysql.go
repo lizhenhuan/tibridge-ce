@@ -94,7 +94,7 @@ func (o *MySQLOptions) registerFlags(fs *flag.FlagSet) {
 	fs.DurationVar(&o.SnapshotPlanTimeout, "mysql-snapshot-plan-timeout", 30*time.Second, "total range planning budget after the snapshot boundary; expiry stops the copy; 0 uses 30s")
 	fs.IntVar(&o.SnapshotWorkers, "mysql-snapshot-workers", 1, "parallel initial table/View readers (1-8); above 1 requires --mysql-consistent-snapshot; recovery remains serial")
 	fs.BoolVar(&o.ConsistentSnapshot, "mysql-consistent-snapshot", false,
-		"copy InnoDB tables or native MySQL 8 Views from one snapshot while capturing binlog; standalone FULL metadata only; interrupted copies reconcile supported targets; native View clocks require consistent refresh, UTC MySQL output and recovery state; stored functions are not supported")
+		"copy InnoDB tables or native MySQL 8 Views from one snapshot while capturing binlog; MySQL 5.7 supports standalone tables with tracked definitions; interrupted copies reconcile supported targets; native View clocks require consistent refresh, UTC MySQL output and recovery state; stored functions are not supported")
 	fs.BoolVar(&o.BinlogContinuity, "mysql-binlog-continuity", true, "verify Binlog content before resuming consistent capture; legacy unsealed streaming checkpoints require explicit migration or disabling this protection")
 	fs.DurationVar(&o.BinlogProofTimeout, "mysql-binlog-proof-timeout", 30*time.Second, "maximum binlog proof stall outside snapshot locks and total time to finish the proof under lock; 0 uses 30s")
 	fs.DurationVar(&o.SnapshotStartTimeout, "mysql-snapshot-start-timeout", 5*time.Minute,
@@ -259,8 +259,9 @@ func prepareMySQL(ctx context.Context, o *Options, target *sql.DB, mapping *exte
 	if err != nil {
 		return fail(err)
 	}
-	if o.MySQL.ConsistentSnapshot && server.Tracked {
-		return fail(errors.ErrExternalSourceInvalidConfig.GenWithStackByArgs("--mysql-consistent-snapshot requires MySQL FULL row metadata"))
+	if o.MySQL.ConsistentSnapshot && server.Tracked && (ext != nil || o.OracleBidirectional.Enabled || o.MySQL.FailoverUUIDs != "" || o.handoffPrepare != nil) {
+		return fail(externalsource.RecoveryRequired(errors.ErrExternalSourceInvalidConfig.GenWithStackByArgs(
+			"MySQL 5.7 consistent snapshots require standalone base tables without GTID failover")))
 	}
 	var failoverServers map[string]bool
 	if o.MySQL.FailoverUUIDs != "" {
@@ -583,6 +584,10 @@ func newMySQLCapture(ctx context.Context, o *Options, target *sql.DB, mapping *e
 		return history.Save(ctx, file, pos, described)
 	}
 	if o.SnapshotMode == SnapshotNone {
+		if o.MySQL.ConsistentSnapshot && history != nil {
+			return externalsource.Checkpoint{}, externalsource.RecoveryRequired(errors.ErrExternalSourceInvalidConfig.GenWithStackByArgs(
+				"a new MySQL 5.7 consistent capture requires an initial snapshot to record table definitions at its binlog boundary"))
+		}
 		file, pos, err := parseStartPosition(ctx, o.MySQL.StartPosition, db)
 		if err != nil {
 			return externalsource.Checkpoint{}, err
@@ -608,6 +613,11 @@ func newMySQLCapture(ctx context.Context, o *Options, target *sql.DB, mapping *e
 		return externalsource.Checkpoint{}, err
 	}
 	if o.MySQL.ConsistentSnapshot {
+		if history != nil {
+			if err := history.reset(ctx); err != nil {
+				return externalsource.Checkpoint{}, err
+			}
+		}
 		if len(snapshot) == 0 {
 			snapshot = tables
 		}

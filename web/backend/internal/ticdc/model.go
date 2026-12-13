@@ -317,6 +317,7 @@ type CloneTaskConfig struct {
 }
 
 type store struct {
+	writeCountersMu      sync.Mutex // Serializes progress ledger updates with full resync log retirement.
 	initializeCheckpoint func(context.Context, Task, string) error
 	hot                  bool
 	mu                   sync.Mutex

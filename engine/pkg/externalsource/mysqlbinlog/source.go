@@ -394,8 +394,8 @@ func Run(ctx context.Context, cfg Config, start externalsource.Checkpoint, sink 
 		return errUnsupported("an interrupted consistent snapshot requires --mysql-consistent-snapshot; it cannot use legacy resume")
 	}
 	if cfg.ConsistentSnapshot {
-		if cfg.Stream != nil || cfg.History != nil {
-			return errUnsupported("consistent MySQL snapshots require standalone FULL metadata capture")
+		if cfg.Stream != nil || cfg.History != nil && (len(cfg.Snapshot) != 0 || len(cfg.Views) != 0 || cfg.OriginTable != "") {
+			return errUnsupported("consistent MySQL snapshots require standalone capture; tracked definitions support only base tables")
 		}
 		cfg.CompleteTxnBytes = 64 << 20
 		if pos.snapshot != nil {

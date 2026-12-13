@@ -618,6 +618,22 @@ func (r *runner) resyncCandidateLocked(id string) (Task, error) {
 	return task, nil
 }
 
+// A poll reads the retained log and can recreate its ledger. Retire both under
+// the same lock so a poll cannot publish old completion records after reset.
+func (s *store) clearResyncLogs(task Task) error {
+	s.writeCountersMu.Lock()
+	defer s.writeCountersMu.Unlock()
+	for _, kind := range kinds(task) {
+		if err := os.Remove(s.path(task.ID, kind+"-write-counters.json")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.WriteFile(s.path(task.ID, kind+".log"), nil, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *runner) fullResync(ctx context.Context, id, fingerprint string, claims []resyncRelation, resolvePostgresAlias func(Task) (bool, error), reset func(context.Context, Task) error) error {
 	r.mu.Lock()
 	task, err := r.resyncCandidateLocked(id)
@@ -677,9 +693,11 @@ func (r *runner) fullResync(ctx context.Context, id, fingerprint string, claims 
 		resetErr = reset(ctx, task)
 	}
 	if resetErr == nil {
+		resetErr = r.store.clearResyncLogs(task)
+	}
+	if resetErr == nil {
 		for _, kind := range kinds(task) {
-			// Remove prior isolation ledgers even when the current task no
-			// longer uses isolation. They belong to the retired snapshot.
+			// Isolation may have been disabled since the previous baseline.
 			for _, suffix := range []string{"-objects.json", "-object-retries.json"} {
 				if err := os.Remove(r.store.path(id, kind+suffix)); err != nil && !os.IsNotExist(err) {
 					resetErr = err
@@ -687,11 +705,6 @@ func (r *runner) fullResync(ctx context.Context, id, fingerprint string, claims 
 				}
 			}
 			if resetErr != nil {
-				break
-			}
-			_ = os.Remove(r.store.path(id, kind+"-write-counters.json"))
-			if err := os.WriteFile(r.store.path(id, kind+".log"), nil, 0600); err != nil {
-				resetErr = err
 				break
 			}
 			if err := os.RemoveAll(r.store.path(id, "diff-"+kind)); err != nil {

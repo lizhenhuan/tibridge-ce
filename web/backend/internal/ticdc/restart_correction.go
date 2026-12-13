@@ -63,6 +63,7 @@ func needsTaskCorrection(reason string) bool {
 		return true
 	}
 	for _, deterministic := range []string{
+		"--mysql-consistent-snapshot requires mysql full row metadata",
 		"requires --view-whole-refresh=true for result reconciliation",
 		"snapshot clock proof is missing or changed",
 		"snapshot slices have no stable clock proof",
@@ -90,7 +91,7 @@ func taskCorrectionFromLog(output string) string {
 	lines := strings.Split(latestTiCDCRun(output), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if strings.Contains(line, "applier exited with error") || strings.Contains(line, "TiDB 原生同步失败") {
+		if strings.Contains(line, "applier exited with error") || strings.Contains(line, "同步组件 exited with error") || strings.Contains(line, "TiDB 原生同步失败") {
 			reason := ""
 			if match := pipelineErrorField.FindStringSubmatch(line); len(match) == 2 {
 				reason = match[1]
@@ -109,7 +110,7 @@ func taskCorrectionFromLog(output string) string {
 		if summary := engineStructureSummary(line); summary != "" {
 			return summary
 		}
-		if strings.HasPrefix(line, "[CDC:") || strings.HasPrefix(line, "[manual_recovery_required]") || strings.HasPrefix(line, "the initial snapshot is incomplete") {
+		if strings.HasPrefix(line, "[CDC:") || strings.HasPrefix(line, "[增量捕获:") || strings.HasPrefix(line, "[manual_recovery_required]") || strings.HasPrefix(line, "the initial snapshot is incomplete") {
 			if needsTaskCorrection(line) {
 				return line
 			}
