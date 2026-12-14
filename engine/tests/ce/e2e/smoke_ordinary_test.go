@@ -45,7 +45,7 @@ func TestSmokeOrdinaryTableRoutes(t *testing.T) {
 			// Oracle (1521) or SQL Server (1433) port with it fails with a
 			// protocol error that looks like a broken database, so skip with an
 			// explicit reason until a dialect client is wired in.
-			if route.source == "oracle" || route.source == "mssql" {
+			if route.source == "oracle" {
 				t.Skipf("route %s needs a %s driver; see README", route.name, route.source)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
@@ -77,7 +77,7 @@ func TestSmokeOrdinaryTableRoutes(t *testing.T) {
 func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeCase) {
 	t.Helper()
 	switch route.source {
-	case "mysql", "pg":
+	case "mysql", "pg", "mssql":
 	default:
 		t.Skipf("route %s needs a %s dialect fixture; not wired yet", route.name, route.source)
 	}
@@ -118,6 +118,7 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	tgtOrders := quoteIdent(schema) + ".orders"
 	tgtName := schema + ".orders"
 	srcName := schema + ".orders"
+	sourceDatabase := labPostgresDatabase
 	var sourceDB *sql.DB
 	var srcOrders string
 	switch route.source {
@@ -153,6 +154,33 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 				t.Fatalf("source fixture %q: %v", stmt, err)
 			}
 		}
+	case "mssql":
+		admin, err := lab.MSSQLPort(ctx, sourcePort, "master")
+		if err != nil {
+			t.Fatalf("connect mssql master: %v", err)
+		}
+		if _, err := admin.ExecContext(ctx, "CREATE DATABASE ["+schema+"]"); err != nil {
+			admin.Close()
+			t.Fatalf("create source database: %v", err)
+		}
+		admin.Close()
+		sourceDB, err = lab.MSSQLPort(ctx, sourcePort, schema)
+		if err != nil {
+			t.Fatalf("connect source: %v", err)
+		}
+		srcOrders = "dbo.orders"
+		srcName = "dbo.orders"
+		sourceDatabase = schema
+		fixtures := []string{
+			"ALTER DATABASE [" + schema + "] SET ALLOW_SNAPSHOT_ISOLATION ON",
+			"CREATE TABLE dbo.orders(id int PRIMARY KEY, note varchar(32))",
+			"INSERT INTO dbo.orders SELECT TOP (1024) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 'baseline' FROM sys.all_objects a CROSS JOIN sys.all_objects b",
+		}
+		for _, stmt := range fixtures {
+			if _, err := sourceDB.ExecContext(ctx, stmt); err != nil {
+				t.Fatalf("source fixture %q: %v", stmt, err)
+			}
+		}
 	}
 	defer sourceDB.Close()
 
@@ -173,7 +201,7 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
 		Source:         route.source,
 		SourcePort:     sourcePort,
-		SourceDatabase: labPostgresDatabase,
+		SourceDatabase: sourceDatabase,
 		Target:         route.target,
 		TargetPort:     targetPort,
 		TargetPassword: targetPassword,

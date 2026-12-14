@@ -19,6 +19,7 @@ import (
 	// The engine already depends on pgx/v5; its database/sql adapter keeps the
 	// lab on one PostgreSQL driver instead of adding lib/pq to go.mod.
 	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/microsoft/go-mssqldb"
 )
 
 // Lab describes one isolated compose project. Every scenario creates its own

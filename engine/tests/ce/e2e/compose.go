@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -532,6 +533,29 @@ func (p *applierProcess) Stop() error {
 	}
 }
 
+// MSSQLPort opens a SQL Server client on an explicit loopback port.
+func (c *Compose) MSSQLPort(ctx context.Context, port, database string) (*sql.DB, error) {
+	c.t.Helper()
+	u := url.URL{
+		Scheme:   "sqlserver",
+		User:     url.UserPassword("sa", c.password),
+		Host:     "127.0.0.1:" + port,
+		RawQuery: "database=" + url.QueryEscape(database) + "&encrypt=disable",
+	}
+	db, err := sql.Open("mssql", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	pingCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ping mssql 127.0.0.1:%s: %w", port, err)
+	}
+	return db, nil
+}
+
 // scalarSQL reads one value; it is used to prove the target really is TiDB.
 func scalarSQL(ctx context.Context, db *sql.DB, query string) (string, error) {
 	var value sql.NullString
@@ -632,6 +656,20 @@ func buildDialectCommand(ctx context.Context, lab *Compose, spec DialectSpec) (*
 			"--checkpoint-schema", trimSchema(spec.TargetTable),
 			"--checkpoint-interval", "500ms"}
 		sinkEnv = "POSTGRES_APPLIER_SINK_URI="
+	case "mssql":
+		args = []string{"mssql", "sync",
+			"--mssql-address", "127.0.0.1:" + spec.SourcePort,
+			"--mssql-database", spec.SourceDatabase,
+			"--mssql-user", "sa",
+			"--mssql-tls", "skip-verify",
+			"--mssql-password-file", passwordFile,
+			"--snapshot", "auto",
+			"--mapping", mapping,
+			"--applier-name", spec.Applier,
+			"--source-id", "mssql:" + spec.Applier,
+			"--checkpoint-schema", trimSchema(spec.TargetTable),
+			"--checkpoint-interval", "500ms"}
+		sinkEnv = "MSSQL_APPLIER_SINK_URI="
 	default:
 		_ = logFile.Close()
 		return nil, nil, "", fmt.Errorf("buildDialectCommand: source %q not wired yet", spec.Source)
