@@ -1,0 +1,174 @@
+# TiBridge CE 端到端测试体系
+
+> 本文档对应当前分支的全部测试改动，可直接用作 GitHub Issue / PR 的说明底稿。
+
+## 1. 背景与目标
+
+TiBridge CE 是 MySQL / Oracle / SQL Server / PostgreSQL / TiDB 之间的结构与数据同步工具。上线推广前，最大的不确定性不是「功能能不能跑」，而是：
+
+1. **测试是否真的在跑**：原先 `make test-web` / `make test-engine` 用硬编码 `-run` 白名单，新增用例不登记就永远不执行；
+2. **断言是否足够强**：原先的冒烟只比较行数和几行取值，重复写入、丢行、单列截断都能通过；
+3. **覆盖是否足够广**：类型、表结构、故障恢复、反向同步几乎没有系统化用例。
+
+本分支的目标是建立一套**可重复、可扩展、能真正发现问题**的测试体系，而不是堆一批一次性脚本。
+
+## 2. 总体设计：三层 + 两个矩阵
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ 第 3 层：端到端（真库）                                      │
+│   正向 4 条：MySQL/PG/MSSQL/Oracle → TiDB                    │
+│   反向 3 条：TiDB → PostgreSQL / SQL Server / Oracle         │
+│   故障面：强杀续跑、快照切点未提交事务、日志轮转、DDL 演进    │
+├─────────────────────────────────────────────────────────────┤
+│ 第 2 层：数据驱动矩阵（324 用例）                            │
+│   类型矩阵 228 · 表结构矩阵 20 · 反向矩阵 76                 │
+├─────────────────────────────────────────────────────────────┤
+│ 第 1 层：单元测试                                            │
+│   Engine 60 包 · Web 后端 5 包 · 前端 442 用例               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+设计原则：
+
+- **数据与执行分离**：矩阵只描述「测什么」，执行器只负责「怎么跑」。新增类型/结构只改目录，不写新测试函数。
+- **不变量断言**：不绑定引擎当前默认策略。例如 DDL 演进只断言「目标列数 ∈ {2,3} 且已确认的行不丢」，引擎策略变化时用例依然有效。
+- **默认跳过、显式开启**：没有 `TIBRIDGE_E2E_LAB=1` 时全部 `t.Skip`，`go test ./...` 保持无外部依赖；实库用例必须显式开启。
+- **不留假绿**：未接线的路由显式 `t.Skipf("not wired yet")`，并用目标版本断言证明「目标真的是 TiDB」。
+- **每一层都能定位**：失败输出 `case_id`、源值、目标值、日志路径，而不是只有「失败了」。
+
+## 3. 第 1 层：单元测试
+
+### 3.1 Engine（Go）
+
+- `make test-engine` / `make test-web` 从硬编码 `-run` 白名单改为 `go test ./...` 全跑；需要外部环境的用例用 `testing.Short()` 或环境变量隔离。
+- 新增 24 个原本零测试的核心服务包用例：`pkg/api`、`applier`、`binlog-filter`、`chdelay`、`clock`、`cloudstorage`、`common`、`compression`、`config`、`encryption`、`etcd`、`fsutil`、`hash`、`httputil`、`integrity`、`liveness`、`logger`、`messaging`、`node`、`orchestrator`、`pdutil`、`redo`、`scheduler`、`security`。
+- 新增 16 个 `externalsource` 方言包用例：`damengdsn`、`greenplum`、`oraclebidir`、`oracledatafile`、`oracleexport`、`oraclefingerprint`、`oraclelinks`、`oracleogg`、`oracleschema`、`oracleslice`、`runtimeguard`、`snapshotstatus`、`tablediff`、`tidbcdc`、`txnfile`、`watermark`，以及 `filter`、`retry`、`routing`、`sink/sqltarget`、`sink/writecounter`。
+
+### 3.2 Web 后端（Go）
+
+- `test-web` 改为 `./...`；新增 `web/backend/tests/test_discovery_guard_test.go`：
+  - 守住 `test-web` 不被改回 `-run` 过滤；
+  - 守住前端测试文件必须匹配 `node --test tests/*.test.mjs` 的 glob；
+  - 用 `runtime.Caller` 定位仓库根，避免 `go test ./...` 下相对路径漂移。
+- 修正需要真实 TiDB 的用例：改为非 MySQL 目标真跑（而不是 skip），并锁住 CE 的故障演练代理拒绝行为。
+- 补齐 `missingMappedTargetTables`、`missingSQLServerTargets`、`sqlServerUnicodeTargetChecks`、`oracleSQLServerNumericCheck` 的错误分支（sqlmock）。
+
+### 3.3 前端（Vue + node:test）
+
+- 新增 17 个 `.test.mjs`，覆盖 api client、app shell、compare 页三态、组件脚本、intelligent sync、runtime policy、recovery progress、任务列表三态、路由请求、工具函数边界等。
+- 前端用例从 167 增至 442，全部通过。
+
+## 4. 第 2 层：数据驱动矩阵（324 用例）
+
+### 4.1 类型矩阵 `engine/tests/ce/e2e/matrix_cases.go`
+
+| 源 | 类型数 | 代表类型 |
+| --- | --- | --- |
+| Oracle | 19 | NUMBER(1/5/10/18/38)、NUMBER(18,5)/(38,10)、VARCHAR2/NVARCHAR2/CHAR、DATE/TIMESTAMP/TIMESTAMPTZ、RAW/CLOB/BLOB |
+| SQL Server | 23 | tinyint/smallint/int/bigint/bit、decimal(18,5)/(38,10)、money/float、char/varchar/nvarchar(max)、date/datetime2/datetimeoffset/time、binary/varbinary、uniqueidentifier |
+| PostgreSQL | 18 | smallint/integer/bigint/boolean、numeric(18,5)/(38,10)、real/double、char/varchar/text、bytea/jsonb/uuid、date/timestamp/timestamptz/time |
+
+每类带边界值：NULL、正负极值、负数、空串、中文、emoji、时区、NaN/Infinity 等，共 **228 个用例**。
+
+### 4.2 表结构矩阵 `matrix_schema.go`（20 种）
+
+- 主键：单列、双列复合、三列复合；
+- 键与索引：第二唯一键、多列唯一键、二级索引、多索引；
+- 列属性：NOT NULL + 字面默认值、`CURRENT_TIMESTAMP` 默认、注释、全可空；
+- 规模与标识符：50/200 列宽表、64 字符长标识符、混合大小写、无符号整数、`DECIMAL(x,0)`、utf8mb4；
+- 必须被拒绝：无主键、第二个唯一键（断言明确报错，不能静默）。
+
+### 4.3 反向矩阵 `matrix_reverse.go`（76 用例）
+
+TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建空表」契约，源列与目标列成对定义：
+
+- PG：`INT/BIGINT/VARCHAR/DECIMAL(18,5)/VARBINARY→BYTEA/DATE/DATETIME(6)→TIMESTAMP(6)`
+- Oracle：`BIGINT→NUMBER(10,0)`、`DECIMAL(18,5)→NUMBER(18,5)`、`VARCHAR→VARCHAR2(32 CHAR)`、`VARBINARY→RAW(8)`、日期时间
+- SQL Server：`INT/BIGINT/DECIMAL(12,2)/NVARCHAR(64)/VARBINARY(16)/DATETIME2(7)`
+
+### 4.4 目录自检
+
+`TestTypeMatrixCatalogue` 不依赖任何数据库，校验：
+
+- 所有 case ID 唯一；
+- 每类 DDL 非空、每类至少一个边界值；
+- `MatrixCaseCount()` 与实际枚举数一致；
+- `TIBRIDGE_E2E_MATRIX_OUT=<csv>` 时导出可执行清单，供实库执行器消费。
+
+## 5. 第 3 层：端到端（真库）
+
+### 5.1 正向 4 条（已实库验证）
+
+| 路由 | 结果 | 关键点 |
+| --- | --- | --- |
+| MySQL → TiDB | PASS 33s | InnoDB + ROW binlog + 一致快照 |
+| PostgreSQL → TiDB | PASS 24.6s | pgoutput + 复制槽；pgx 驱动名修正 |
+| SQL Server → TiDB | PASS 96.8s | CDC；**引擎自己启用 CDC**（覆盖 14258 竞态修复路径） |
+| Oracle → TiDB | PASS 142.7s | LogMiner + Flashback + 固定 SCN；`sync-cmp` 行级核对 |
+
+每条都覆盖：1024 行全量 → 增量 INSERT/UPDATE/DELETE → 停采/重启追平 → 目标制造缺失与错值 → 比对检出 → 修复 → 独立复验，最终逐行一致。
+
+### 5.2 反向 3 条
+
+| 路由 | 状态 |
+| --- | --- |
+| TiDB → PostgreSQL | ✅ 231 已验证（PASS 35.7s），patch 合入本分支 |
+| TiDB → SQL Server | ✅ 231 已验证（PASS 59.7s），patch 合入本分支 |
+| TiDB → Oracle | 进行中 |
+
+反向采用「真 PD+TiKV+TiDB 源 + 固定快照 TSO + 原生 changefeed」，目标预建空表，逐行比对；与正向共用同一套逐行一致性断言（`AssertConsistent`）。
+
+### 5.3 故障场景
+
+- `--crash-restart`：采集进程 SIGKILL 后，checkpoint 是否真正接续、有无重复/丢行；
+- `--open-transaction`：快照切点前未提交事务的可见性（只应用一次）；
+- `--lose-pg-wal`：复制槽 WAL 被回收时明确报错，不能静默丢数据；
+- DDL 演进：同步中源端 `ALTER TABLE ADD COLUMN`，目标必须跟上或明确停采；
+- 目标断连：断连期间检查点/目标行不得移动，恢复后同进程追平。
+
+### 5.4 测试基础设施
+
+- **协议级就绪**：`Compose.Up` 不再依赖 `docker compose --wait`（podman-compose 不支持），改为 `mysqladmin ping` / `pg_isready` / `sqlcmd SELECT 1` / `healthcheck.sh` / 经 mysql 客户端连 TiDB 4000；未知服务直接报错，避免静默通过。
+- **真实 TiDB sink**：正向路由写入 TiDB 4000，并用 `SELECT VERSION()` 断言目标确实是 TiDB，堵死「写 MySQL 冒充 TiDB」的假绿。
+- **方言化**：`buildDialectCommand` 按 `mysql/pg/mssql/oracle` 组装 applier，flag 只写一处；新增源必须显式加入白名单，否则 skip。
+- **标识符约束**：Oracle 30 字节限制使用 `ora_<8hex>` 短名；并行子测试用 `crypto/rand` 避免碰撞。
+- **报告落盘**：每个场景写 `<results>/<name>.json`，含退出码、源/目标版本、二进制 SHA256、逐行比对摘要。
+
+## 6. 构建接入与 CI
+
+- `make test-web`：`go test ./... -count=1`（不再有 `-run` 白名单）。
+- `make test-engine`：保留原有分组，但新增包已登记；后续目标同样收敛到 `./...`。
+- 实库用例默认跳过，CI 可只跑单元与矩阵自检；如需跑实库，设置 `TIBRIDGE_E2E_LAB=1` 与 compose 环境。
+- 新增 `TestTypeMatrixCatalogue` 在无容器环境即可运行，保证矩阵目录本身不会腐化。
+
+## 7. 验证结果（Go 1.26.8 / Node 22）
+
+| 层 | 结果 |
+| --- | --- |
+| 前端 `npm test` | **442 pass / 0 fail** |
+| 后端 `go test -short ./...` | **5 包全 ok** |
+| Engine `go test -short ./pkg/...` | **60 包全 ok** |
+| 矩阵自检 | 3 源 / 60 类型 / 324 用例 |
+| 正向端到端 | **4/4 实库通过** |
+| 反向端到端 | **2/3 实库通过**（Oracle 进行中） |
+
+## 8. 已知限制
+
+- Oracle / SQL Server 正向路由通过 `compose exec`（sqlplus / sqlcmd）建 fixture，不依赖 godror/cgo；Oracle 行级核对走 `cdc-source oracle sync-cmp`（exit 0 = 源目标逐行一致）。
+- TLS `verify-full` 拒绝未移植（需要 openssl 夹具），报告中以 `tls_gap` 显式记录。
+- `TestPDClusterIdentityTLS`、`parallelsnapshot/TestRunObjectsSmallObjectsBeforeALargeOne` 为既有偶发用例，非本次引入。
+- 容器内 `/etc/hosts` 为空或只有 `::1` 时 `localhost` 不可解析，会导致 compose/Vite 挂起；需确保 `127.0.0.1 localhost`。
+
+## 9. 后续路线
+
+1. 完成 TiDB→Oracle 反向路由，三条反向一起收口；
+2. 把矩阵执行器接到四条正向路由，按 `case_id` 输出逐值差异；
+3. `test-engine` 收敛到 `./...`，并补齐剩余的集成用例隔离；
+4. 把实库矩阵纳入夜间 CI（231 或专用 runner）。
+
+## 10. 变更清单
+
+- 23 个 commit，108 个文件，+17660 / −11；
+- 业务源码零改动（仅测试、Makefile、文档）；
+- 唯一的业务修复拆在独立分支 `fix/mssql-cdc-enable-retry`。
