@@ -195,6 +195,19 @@ def build_ddl(table, dialect, target, source_dialect=None):
                 col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
                 if is_stringish(col) and col_base not in ("enum", "set"):
                     typ = typ + " COLLATE utf8mb4_bin"
+            if dialect == "oracle":
+                col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+                if col_base == "number":
+                    args = TYPE_ARGS.search(col["sql_type"])
+                    if not args:
+                        # bare NUMBER is treated as scale 30 by the applier; pin
+                        # it to the same scale as the DECIMAL(38,0) target
+                        typ = "NUMBER(38,0)"
+                    elif "," not in args.group(1):
+                        # NUMBER(p) means scale 0
+                        m = re.match(r"\s*(\d+)", args.group(1))
+                        if m:
+                            typ = f"NUMBER({m.group(1)},0)"
             if dialect == "pg":
                 typ = re.sub(r"\b(serial|bigserial)\b", "integer", typ, flags=re.I).strip()
         null = "" if col["nullable"] else " NOT NULL"
