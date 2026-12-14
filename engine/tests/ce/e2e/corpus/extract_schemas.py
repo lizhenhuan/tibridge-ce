@@ -304,6 +304,50 @@ def main():
             count += 1
         print(f"{path.name:26s} tables={count}", file=sys.stderr)
     texts = []
+    # Flink CDC test-resource DDLs (Apache-2.0): one JSON list of CREATE TABLE
+    # statements harvested from flink-cdc / flink-cdc-connectors by v4-1.
+    flink_path = DDL_DIR / "flinkcdc_candidates.json"
+    if flink_path.exists():
+        flink = json.loads(flink_path.read_text())
+        for cand in flink.get("tables", []):
+            stem = Path(cand["source_path"]).stem
+            repo_short = "connectors" if cand["repo"].endswith("connectors") else "cdc"
+            source_id = f"flinkcdc_{cand['dialect']}_{repo_short}_{stem}"
+            meta = {
+                "id": source_id,
+                "dialect": cand["dialect"],
+                "project": f"Flink CDC test resources ({cand['repo']})",
+                "license": cand.get("license", "Apache-2.0"),
+                "url": f"https://github.com/apache/{cand['repo']}@{cand['repo_commit']}/{cand['source_path']}",
+            }
+            count = 0
+            for head, body in find_create_tables(cand["create_table_sql"]):
+                name = clean_ident(head.split()[0]) if head else "unknown"
+                columns, pk, uniques, indexes, extra = parse_body(body)
+                if not columns:
+                    continue
+                key = (source_id, name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                for col in columns:
+                    col["family"] = type_family(col["sql_type"])
+                tables.append({
+                    "source_id": source_id,
+                    "dialect": meta["dialect"],
+                    "project": meta["project"],
+                    "license": meta["license"],
+                    "url": meta["url"],
+                    "table": name,
+                    "columns": columns,
+                    "primary_key": pk,
+                    "unique_keys": uniques,
+                    "indexes": indexes,
+                    "extra": extra,
+                })
+                count += 1
+            if count:
+                print(f"flinkcdc {cand['dialect']:9s} {stem:34s} tables={count}", file=sys.stderr)
     for path in sorted(DDL_DIR.glob("*")):
         if path.suffix not in (".sql", ".php", ".ddl"):
             continue

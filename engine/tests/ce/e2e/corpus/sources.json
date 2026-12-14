@@ -98,5 +98,15 @@
     "license": "GPL-2.0-or-later",
     "sha256": "777dada6fcb9e2b6e17c9084216e6e7349a1aa3cf14875b313407d975f68f907",
     "bytes": 45638
+  },
+  {
+    "id": "flinkcdc_candidates",
+    "file": "flinkcdc_candidates.json",
+    "dialect": "multi",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97 and https://github.com/apache/flink-cdc-connectors@bb7a7b8c src/test/resources/ddl",
+    "project": "Flink CDC / Flink CDC Connectors test resources (extracted by mac-ds-flash-v4-1)",
+    "license": "Apache-2.0",
+    "sha256": "7c794a80710cb065ec9fde85349b2e3c2a0c5bab743fefd4aa7fd9a6577891d8",
+    "bytes": 76300
   }
 ]

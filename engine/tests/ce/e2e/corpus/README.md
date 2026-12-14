@@ -29,26 +29,33 @@ the copies in this directory are pinned by sha256 in `sources.json`.
 | `northwind_mssql` | Northwind (Microsoft samples) | SQL Server | 13 | 88 | MIT |
 | `wordpress_mysql` | WordPress core schema | MySQL | 18 | 133 | GPL-2.0-or-later |
 
-Total: **127 tables / 766 columns**. PostgreSQL partition child tables declared
+Plus **Flink CDC test-resource DDLs** (`ddl/flinkcdc_candidates.json`, 102
+`CREATE TABLE` statements from `flink-cdc@53c2fb97` and
+`flink-cdc-connectors@bb7a7b8c`, Apache-2.0): mysql / postgres / oracle /
+sqlserver / tidb `full_types`, `charset_test`, `customer` (incl. no-PK and
+reserved-word tables), `inventory`, `user_1/user_2` DDL evolution, etc.
+
+Total: **209 tables / 1,455 columns**. PostgreSQL partition child tables declared
 through `ATTACH PARTITION` are folded into their parent; primary keys declared
-via `ALTER TABLE` are resolved, so every corpus table has a primary key.
+via `ALTER TABLE` are resolved. 168 tables have a primary key; the 41 Flink
+test tables without one are kept on purpose as "must be rejected" shapes.
 
 ## Case catalogue (v1)
 
-**21,720 cases** across 7 wired routes (`mysql2tidb`, `pg2tidb`,
+**38,210 cases** across 7 wired routes (`mysql2tidb`, `pg2tidb`,
 `mssql2tidb`, `oracle2tidb`, `tidb2pg`, `tidb2mssql`, `tidb2oracle`).
 
 | kind | count | what it executes |
 | --- | ---: | --- |
-| `schema` | 508 | create the corpus table on the source, snapshot + incremental insert, compare structure and rows |
-| `value` | 16,132 | write one boundary literal (`zero`, `min`, `max`, `negative`, `null`, `empty`, `unicode_cjk`, `emoji`, `long`, `epoch`, `far_future`, ...) into one column, sync, compare |
-| `flow` | 5,080 | ordered operation sequences: snapshot+insert, update, delete, truncate/refill, duplicate-PK reject, null roundtrip, DDL add column (default/nullable), restart+resume |
+| `schema` | 824 | create the corpus table on the source, snapshot + incremental insert, compare structure and rows |
+| `value` | 29,146 | write one boundary literal (`zero`, `min`, `max`, `negative`, `null`, `empty`, `unicode_cjk`, `emoji`, `long`, `epoch`, `far_future`, ...) into one column, sync, compare |
+| `flow` | 8,240 | ordered operation sequences: snapshot+insert, update, delete, truncate/refill, duplicate-PK reject, null roundtrip, DDL add column (default/nullable), restart+resume |
 
 | priority | count | meaning |
 | --- | ---: | --- |
-| `P0` | 2,540 | smoke tier — structure transfer + core flows; run first on 231 |
-| `P1` | 16,132 | per-column boundary values |
-| `P2` | 3,048 | remaining flows (DDL evolution, restart, null roundtrip, ...) |
+| `P0` | 4,120 | smoke tier — structure transfer + core flows; run first on 231 |
+| `P1` | 29,146 | per-column boundary values |
+| `P2` | 4,944 | remaining flows (DDL evolution, restart, null roundtrip, ...) |
 
 Case record:
 
@@ -64,6 +71,26 @@ Case record:
   "operations": ["snapshot", "insert_profile_value", "compare"]
 }
 ```
+
+## Runner export (pilot)
+
+`export_runner_cases.py` converts corpus tables into the JSON contract consumed
+by `TestExternalMatrixCases` (`matrix_external_test.go`): `source_ddl`,
+`target_ddl`, `setup_sql`, `incremental_sql`, `probe_query`, `probe_expect`,
+`query`, `columns`, `expected_rows`, all with `{schema}` placeholders.
+
+```bash
+python3 export_runner_cases.py --out pilot-1000.json         # 350 mysql / 350 pg / 200 mssql / 100 oracle
+python3 export_runner_cases.py --out all-forward.json --all  # every eligible forward case
+```
+
+`pilot-1000.json.gz` holds the first 1,000 cases (deterministic selection by
+sha256 of `case_id`). Exportable forward cases: mysql 1,622 / pg 979 /
+mssql 898 / oracle 541. The runner currently executes mysql and pg sources into
+TiDB; mssql/oracle rows are emitted so the pilot mix is reviewable and are
+skipped by the runner (`source ... is not wired into the external runner yet`).
+Tables whose identifiers are mixed-case, reserved words, or whose column types
+have no TiDB mapping are excluded from the export (71 tables).
 
 ## Adding schemas
 

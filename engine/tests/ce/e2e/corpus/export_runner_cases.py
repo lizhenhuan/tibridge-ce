@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+# Copyright 2026 TenSafe, Inc.
+"""Export corpus cases into the external-runner JSON contract.
+
+The contract is consumed by ``TestExternalMatrixCases``
+(engine/tests/ce/e2e/matrix_external_test.go): one JSON file with a list of
+self-contained cases, each carrying source/target DDL, setup and incremental
+SQL, a convergence probe and a row-by-row comparison query. Every SQL string may
+use ``{schema}``, which the runner replaces with a fresh schema per case.
+
+Only tables that can be expressed cleanly in both the source dialect and TiDB
+are exported (lower-case identifiers, no reserved words, mappable column
+types). Cases from routes the runner does not wire yet (mssql / oracle sources,
+non-TiDB targets) are still written so the pilot ratio can be reviewed; the
+runner skips them explicitly.
+"""
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+DIALECT_SOURCE = {
+    "mysql2tidb": "mysql",
+    "pg2tidb": "pg",
+    "mssql2tidb": "mssql",
+    "oracle2tidb": "oracle",
+}
+RESERVED = {
+    "with", "order", "group", "key", "index", "table", "select", "from", "where",
+    "values", "default", "primary", "unique", "user", "range", "by", "limit",
+    "offset", "set", "check", "constraint", "create", "delete", "insert", "update",
+    "references", "join", "on", "as", "and", "or", "not", "null", "like", "in",
+    "is", "between", "case", "when", "then", "else", "end", "distinct", "all",
+    "each", "rows", "row", "columns", "column", "describe", "explain", "drop",
+    "alter", "add", "change", "modify", "rename", "database", "schema", "show",
+    "use", "truncate", "replace", "into", "having", "union", "exists", "true",
+    "false", "div", "mod", "xor", "regexp", "rlike", "match", "fulltext",
+    "spatial", "keys", "partitions", "partition", "system", "rank", "groups",
+}
+IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+TYPE_ARGS = re.compile(r"\(([^)]*)\)")
+
+# TiDB identifier/length limits (utf8mb4): VARCHAR max 16383 chars by default.
+MAX_VARCHAR = 16383
+
+
+def map_type(sql_type, family):
+    """Return the TiDB column type for a parsed source column, or None."""
+    t = " ".join(sql_type.lower().split())
+    if not t:
+        return None
+    # drop dialect noise that does not change the value domain
+    t = re.sub(r"\b(unsigned|signed|zerofill)\b", "", t).strip()
+    m = TYPE_ARGS.search(t)
+    args = [a.strip() for a in m.group(1).split(",")] if m else []
+    base = t.split("(")[0].strip().strip('[]"`')
+
+    def num(i, default):
+        try:
+            return int(args[i]) if i < len(args) else default
+        except ValueError:
+            return default
+
+    if base in ("tinyint", "bool", "boolean", "bit"):
+        if base == "tinyint" and args:
+            return f"TINYINT({num(0, 4)})"
+        return "TINYINT(1)"
+    if base == "smallint":
+        return "SMALLINT"
+    if base == "mediumint":
+        return "MEDIUMINT"
+    if base in ("int", "integer", "int4", "serial"):
+        return "INT"
+    if base in ("bigint", "int8", "bigserial", "long"):
+        return "BIGINT"
+    if base in ("decimal", "numeric", "dec", "number", "money", "smallmoney"):
+        if base == "money" or base == "smallmoney":
+            return "DECIMAL(19,4)"
+        p = min(max(num(0, 18), 1), 65)
+        s = min(max(num(1, 0), 0), 30)
+        if p - s > 65:
+            p = 65
+        return f"DECIMAL({p},{s})"
+    if base in ("float", "real"):
+        return "FLOAT"
+    if base in ("double", "double precision", "binary_float", "binary_double"):
+        return "DOUBLE"
+    if base in ("char", "character", "nchar"):
+        return f"CHAR({min(max(num(0, 1), 1), 255)})"
+    if base in ("varchar", "character varying", "nvarchar", "varchar2", "nvarchar2", "string"):
+        if "max" in t:
+            return "LONGTEXT"
+        length = min(max(num(0, 255), 1), MAX_VARCHAR)
+        return f"VARCHAR({length})"
+    if base in ("text", "tinytext", "mediumtext", "longtext", "clob", "nclob", "ntext", "citext"):
+        return "LONGTEXT"
+    if base in ("binary", "varbinary", "raw"):
+        return f"VARBINARY({min(max(num(0, 255), 1), 65535)})"
+    if base in ("blob", "tinyblob", "mediumblob", "longblob", "bytea", "image", "bfile"):
+        return "LONGBLOB"
+    if base == "date":
+        return "DATE"
+    if base in ("time", "time without time zone"):
+        return "TIME"
+    if base in (
+        "datetime", "datetime2", "smalldatetime", "timestamp", "timestamp without time zone",
+        "datetimeoffset", "timestamp with time zone", "timestamptz", "timetz", "time with time zone",
+    ):
+        return "DATETIME"
+    if base in ("json", "jsonb"):
+        return "JSON"
+    if base in ("uuid", "uniqueidentifier"):
+        return "CHAR(36)"
+    if family == "string":
+        return "VARCHAR(255)"
+    if family == "integer":
+        return "BIGINT"
+    return None
+
+
+def sql_ident(dialect, name):
+    if dialect == "mysql":
+        return f"`{name}`"
+    if dialect == "pg":
+        return f'"{name}"'
+    if dialect == "mssql":
+        return f"[{name}]"
+    return f'"{name}"'
+
+
+def build_ddl(table, dialect, target):
+    """CREATE TABLE for the source dialect, or the TiDB target when target=True."""
+    cols = []
+    for col in table["columns"]:
+        name = col["name"]
+        if target:
+            typ = map_type(col["sql_type"], col["family"])
+            if not typ:
+                return None
+        else:
+            typ = col["sql_type"].strip()
+            if not typ:
+                return None
+            if dialect == "mysql":
+                typ = re.sub(r"\bAUTO_INCREMENT\b", "", typ, flags=re.I).strip()
+            if dialect == "pg":
+                typ = re.sub(r"\b(serial|bigserial)\b", "integer", typ, flags=re.I).strip()
+        null = "" if col["nullable"] else " NOT NULL"
+        cols.append(f"  {sql_ident(dialect, name)} {typ}{null}")
+    pk = table["primary_key"]
+    if pk:
+        cols.append("  PRIMARY KEY (" + ", ".join(sql_ident(dialect, c) for c in pk) + ")")
+    tbl = table["table"]
+    q = "{schema}." + sql_ident(dialect, tbl)
+    return f"CREATE TABLE {q} (\n" + ",\n".join(cols) + "\n)"
+
+
+def literal(family, sql_type, dialect, row, profile=None):
+    """A deterministic, type-appropriate SQL literal for one cell."""
+    if profile == "null":
+        return "NULL"
+    t = sql_type.lower()
+    if profile == "zero":
+        return "0"
+    if profile == "min":
+        if "tinyint" in t:
+            return "-128"
+        if "smallint" in t:
+            return "-32768"
+        if "bigint" in t:
+            return "-9223372036854775807"
+        if "decimal" in t or "numeric" in t or "number" in t:
+            return "-1"
+        return "-2147483648"
+    if profile == "max":
+        if "tinyint" in t:
+            return "127"
+        if "smallint" in t:
+            return "32767"
+        if "bigint" in t:
+            return "9223372036854775807"
+        if "decimal" in t or "numeric" in t or "number" in t:
+            return "99999"
+        return "2147483647"
+    if profile == "negative":
+        return str(-row)
+    if profile == "tiny":
+        return "0.000001"
+    if profile == "large":
+        return "1.5e10" if dialect != "oracle" else "1.5E10"
+    if profile == "scale_max":
+        return "0.00001"
+    if profile == "scale_round":
+        return "1.23456"
+    if profile == "empty":
+        if family == "string":
+            return "''"
+        if family == "binary":
+            return binary_literal(dialect, "")
+        if family == "special":
+            return "'{}'"
+        return "0"
+    if profile == "ascii":
+        return "'" + fit_string("abcdef", sql_type) + "'"
+    if profile == "unicode_cjk":
+        return "'" + fit_string("中文测试", sql_type) + "'"
+    if profile == "emoji":
+        return "'" + fit_string("emoji😀", sql_type) + "'"
+    if profile == "long":
+        # keep well under the declared width
+        m = TYPE_ARGS.search(t)
+        n = 64
+        if m:
+            try:
+                n = max(1, min(int(m.group(1).split(",")[0]), 64))
+            except ValueError:
+                n = 64
+        return "'" + ("x" * n) + "'"
+    if profile == "epoch":
+        if t.startswith("date") and "time" not in t:
+            return "'1970-01-01'"
+        if t == "time" or t.startswith("time "):
+            return "'00:00:00'"
+        return "'1970-01-01 00:00:00'"
+    if profile == "far_future":
+        if t.startswith("date") and "time" not in t:
+            return "'2038-01-19'"
+        if t == "time" or t.startswith("time "):
+            return "'23:59:59'"
+        return "'2038-01-19 03:14:07'"
+    if profile == "fractional_second":
+        if t == "time" or t.startswith("time "):
+            return "'03:04:05.123456'"
+        return "'2026-01-02 03:04:05.123456'"
+    if profile == "sample":
+        if "json" in t:
+            return "'{\"a\": 1}'"
+        if "uuid" in t or "uniqueidentifier" in t:
+            return "'00000000-0000-0000-0000-000000000001'"
+        return "'sample'"
+    if family == "integer":
+        return str(row)
+    if family == "decimal":
+        return f"{row}.25"
+    if family == "float":
+        return f"{row}.5"
+    if family == "temporal":
+        if t.startswith("date") and "time" not in t:
+            return f"'2024-01-0{min(row, 9)}'"
+        if t.startswith("time") and "stamp" not in t and "datetime" not in t:
+            return f"'10:00:0{min(row, 9)}'"
+        return f"'2024-01-0{min(row, 9)} 10:00:0{min(row, 9)}'"
+    if family == "boolean":
+        return str(row % 2)
+    if family == "binary":
+        return binary_literal(dialect, "00ff")
+    if family == "special":
+        if "json" in t:
+            return "'{\"a\": 1}'"
+        return "'00000000-0000-0000-0000-000000000001'"
+    return f"'v{row}'"
+
+
+def fit_string(text, sql_type):
+    """Truncate a string literal to the declared CHAR/VARCHAR length."""
+    t = sql_type.lower()
+    if "char" not in t and "varchar" not in t:
+        return text
+    m = TYPE_ARGS.search(t)
+    if not m:
+        return text
+    try:
+        limit = int(m.group(1).split(",")[0])
+    except ValueError:
+        return text
+    if limit > 0 and len(text) > limit:
+        return text[:limit]
+    return text
+
+
+def binary_literal(dialect, hexstr):
+    if dialect == "mysql":
+        return "X'" + hexstr + "'"
+    if dialect == "pg":
+        return "'\\x" + hexstr + "'"
+    if dialect == "mssql":
+        return "0x" + (hexstr or "00")
+    if dialect == "oracle":
+        return "HEXTORAW('" + hexstr + "')"
+    return "X'" + hexstr + "'"
+
+
+def row_values(table, dialect, row, overrides=None, null_row=None):
+    """One INSERT for a generated row; skips nothing (all columns listed)."""
+    cols, vals = [], []
+    pk = set(table["primary_key"])
+    for col in table["columns"]:
+        name = col["name"]
+        if overrides and name in overrides:
+            val = overrides[name]
+        elif col["name"] in pk and col["family"] in ("integer", "decimal", "float", "string"):
+            val = f"'k{row}'" if col["family"] == "string" else str(row)
+        elif null_row and row == null_row and col["nullable"] and name not in pk:
+            val = "NULL"
+        else:
+            val = literal(col["family"], col["sql_type"], dialect, row)
+        cols.append(sql_ident(dialect, name))
+        vals.append(val)
+    return f"INSERT INTO {{schema}}.{sql_ident(dialect, table['table'])} (" + ", ".join(cols) + ") VALUES (" + ", ".join(vals) + ")"
+
+
+def materialize(table, dialect, rows=5):
+    stmts = []
+    for r in range(1, rows + 1):
+        stmts.append(row_values(table, dialect, r, null_row=rows if rows >= 4 else None))
+    return stmts
+
+
+def eligible(table):
+    if table["dialect"] not in ("mysql", "postgres"):
+        return False
+    if not table["primary_key"]:
+        return False
+    if not IDENT.match(table["table"]) or table["table"] in RESERVED:
+        return False
+    for col in table["columns"]:
+        if not IDENT.match(col["name"]) or col["name"] in RESERVED:
+            return False
+        if not map_type(col["sql_type"], col["family"]):
+            return False
+    pk = set(table["primary_key"])
+    if not any(c["name"] in pk for c in table["columns"]):
+        return False
+    return True
+
+
+def lowercase_table(table):
+    """External dialects (T-SQL / Oracle) use mixed-case names in the corpus; fold
+    them to lower case so the shared comparison query stays valid on both the
+    source and TiDB once those fixtures are wired."""
+    renamed = {}
+    for col in table["columns"]:
+        renamed[col["name"]] = col["name"].lower()
+    copy = dict(table)
+    copy["table"] = table["table"].lower()
+    copy["columns"] = [dict(c, name=c["name"].lower()) for c in table["columns"]]
+    copy["primary_key"] = [renamed.get(p, p.lower()) for p in table["primary_key"]]
+    copy["unique_keys"] = [[renamed.get(c, c.lower()) for c in k] for k in table["unique_keys"]]
+    copy["indexes"] = [[renamed.get(c, c.lower()) for c in k] for k in table["indexes"]]
+    return copy
+
+
+def eligible_external(table):
+    """mssql / oracle tables can be exported for the pilot ratio but are skipped by the runner."""
+    if table["dialect"] not in ("mssql", "oracle"):
+        return False
+    if not table["primary_key"]:
+        return False
+    if not IDENT.match(table["table"]) or table["table"] in RESERVED:
+        return False
+    for col in table["columns"]:
+        if not IDENT.match(col["name"]) or col["name"] in RESERVED:
+            return False
+        if not map_type(col["sql_type"], col["family"]):
+            return False
+    return True
+
+
+FLOW_OPS = {
+    "snapshot_bulk_insert": ["insert"],
+    "snapshot_insert_update_delete": ["insert", "update", "delete"],
+    "update_only": ["update"],
+    "delete_half": ["delete"],
+    "truncate_refill": ["truncate", "insert"],
+    "null_roundtrip": ["null_update"],
+}
+
+
+def export_table_cases(table, route_id, source):
+    dialect = table["dialect"]
+    table_id = f"{table['source_id']}.{table['table']}"
+    table_q = "{schema}." + sql_ident(dialect, table["table"])
+    pk = table["primary_key"]
+    pk0 = pk[0]
+    pk_col = next(c for c in table["columns"] if c["name"] == pk0)
+
+    def pk_value(row):
+        if pk_col["family"] in ("integer", "decimal", "float"):
+            return str(row)
+        return f"'k{row}'"
+    rows = 5
+    all_cols = ", ".join(sql_ident(dialect, c["name"]) for c in table["columns"])
+    query = f"SELECT {all_cols} FROM {table_q} ORDER BY " + ", ".join(sql_ident(dialect, p) for p in pk)
+    target_ddl = build_ddl(table, "mysql", target=True)
+    source_ddl = build_ddl(table, dialect, target=False)
+    if not source_ddl or not target_ddl:
+        return []
+
+    base_inserts = materialize(table, dialect, rows)
+    non_pk_cols = [c for c in table["columns"] if c["name"] not in pk]
+    update_col = None
+    for candidate in non_pk_cols:
+        if candidate["family"] in ("integer", "decimal", "float"):
+            update_col = candidate
+            break
+    out = []
+
+    def make_case(kind, suffix, ops, extra_overrides=None):
+        setup = list(base_inserts)
+        inc = []
+        expected = rows
+        if kind == "schema":
+            inc.append(row_values(table, dialect, rows + 1))
+            expected = rows + 1
+        elif kind == "value":
+            col = extra_overrides["column"]
+            prof = extra_overrides["profile"]
+            if prof == "null" and not col["nullable"]:
+                return
+            if col["name"] in pk and prof in ("null", "empty"):
+                return
+            val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
+            setup[0] = row_values(table, dialect, 1, overrides={col["name"]: val})
+            inc.append(row_values(table, dialect, rows + 1))
+            expected = rows + 1
+        else:
+            if "insert" in ops:
+                inc.append(row_values(table, dialect, rows + 1))
+                expected += 1
+            if "update" in ops:
+                col = update_col or next((c for c in non_pk_cols if c["family"] == "string"), None)
+                if col is None:
+                    return
+                newval = literal(col["family"], col["sql_type"], dialect, rows + 7)
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+            if "delete" in ops:
+                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
+                expected -= 1
+            if "truncate" in ops:
+                inc.append(f"TRUNCATE TABLE {table_q}")
+                inc.append(row_values(table, dialect, 1))
+                inc.append(row_values(table, dialect, 2))
+                expected = 2
+            if "null_update" in ops:
+                nullable = [c for c in non_pk_cols if c["nullable"]]
+                if not nullable:
+                    return
+                col = nullable[0]
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = NULL WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+        probe_query = f"SELECT COUNT(*) FROM {table_q}"
+        case_id = f"{route_id}|{kind}|{table_id}" + (f"|{suffix}" if suffix else "")
+        out.append({
+            "case_id": case_id,
+            "source": source,
+            "target": "tidb",
+            "table": table["table"],
+            "source_ddl": source_ddl,
+            "target_ddl": target_ddl,
+            "setup_sql": setup,
+            "incremental_sql": inc,
+            "probe_query": probe_query,
+            "probe_expect": str(expected),
+            "query": query,
+            "columns": len(table["columns"]),
+            "expected_rows": rows,
+        })
+
+    # schema transfer case (matches gen_cases.py case_id shape)
+    out.append({
+        "case_id": f"{route_id}|schema|{table_id}",
+        "source": source,
+        "target": "tidb",
+        "table": table["table"],
+        "source_ddl": source_ddl,
+        "target_ddl": target_ddl,
+        "setup_sql": base_inserts,
+        "incremental_sql": [row_values(table, dialect, rows + 1)],
+        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_expect": str(rows + 1),
+        "query": query,
+        "columns": len(table["columns"]),
+        "expected_rows": rows,
+    })
+
+    # boundary value cases
+    for col in table["columns"]:
+        profiles = {
+            "integer": ["zero", "min", "max", "negative", "null"],
+            "decimal": ["zero", "scale_max", "scale_round", "max", "null"],
+            "float": ["zero", "negative", "tiny", "large", "null"],
+            "string": ["empty", "ascii", "unicode_cjk", "emoji", "long", "null"],
+            "temporal": ["epoch", "far_future", "fractional_second", "null"],
+            "boolean": ["false", "true", "null"],
+            "binary": ["empty", "bytes", "null"],
+            "special": ["empty", "sample", "null"],
+        }.get(col["family"], ["null", "sample"])
+        for prof in profiles:
+            before = len(out)
+            make_case("value", f"{col['name']}|{prof}", [], extra_overrides={"column": col, "profile": prof})
+            if len(out) == before:
+                continue
+
+    # flow cases (skip duplicate_pk_reject / ddl / restart for the runner contract)
+    for flow_id, ops in FLOW_OPS.items():
+        before = len(out)
+        make_case("flow", flow_id, ops)
+        if len(out) > before:
+            out[-1]["case_id"] = f"{route_id}|flow|{table_id}|{flow_id}"
+    return out
+
+
+def stable_key(case_id):
+    return hashlib.sha256(case_id.encode()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--schemas", type=Path, default=HERE / "schemas.json")
+    parser.add_argument("--out", type=Path, default=HERE / "pilot-1000.json")
+    parser.add_argument("--pilot", type=int, default=1000)
+    parser.add_argument("--all", action="store_true", help="export every eligible case")
+    parser.add_argument("--ratio", default="mysql:35,pg:35,mssql:20,oracle:10")
+    args = parser.parse_args()
+
+    corpus = json.loads(args.schemas.read_text())
+    by_source = {"mysql": [], "pg": [], "mssql": [], "oracle": []}
+    skipped_tables = 0
+    for table in corpus["tables"]:
+        route = {
+            "mysql": "mysql2tidb", "postgres": "pg2tidb",
+            "mssql": "mssql2tidb", "oracle": "oracle2tidb",
+        }.get(table["dialect"])
+        if not route:
+            continue
+        if table["dialect"] in ("mysql", "postgres"):
+            if not eligible(table):
+                skipped_tables += 1
+                continue
+        elif table["dialect"] in ("mssql", "oracle"):
+            table = lowercase_table(table)
+            if not eligible_external(table):
+                skipped_tables += 1
+                continue
+        else:
+            continue
+        src = {"postgres": "pg"}.get(table["dialect"], table["dialect"])
+        by_source[src].extend(export_table_cases(table, route, src))
+
+    ratio = {}
+    for part in args.ratio.split(","):
+        k, v = part.split(":")
+        ratio[k] = int(v)
+    selected = []
+    if args.all:
+        for src in by_source:
+            selected.extend(by_source[src])
+    else:
+        for src, weight in ratio.items():
+            cases = sorted(by_source[src], key=lambda c: stable_key(c["case_id"]))
+            want = round(args.pilot * weight / 100)
+            selected.extend(cases[:want])
+    selected.sort(key=lambda c: c["case_id"])
+    # unique case_ids
+    seen = set()
+    for c in selected:
+        if c["case_id"] in seen:
+            raise SystemExit(f"duplicate exported case_id: {c['case_id']}")
+        seen.add(c["case_id"])
+    payload = {"version": 1, "cases": selected}
+    args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
+    counts = {}
+    for c in selected:
+        counts[c["source"]] = counts.get(c["source"], 0) + 1
+    print(json.dumps({
+        "out": str(args.out), "selected": len(selected), "by_source": counts,
+        "available": {k: len(v) for k, v in by_source.items()},
+        "skipped_tables": skipped_tables,
+    }, indent=1, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
