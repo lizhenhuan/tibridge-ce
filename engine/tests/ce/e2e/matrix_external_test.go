@@ -484,8 +484,12 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 
 	if c.Source == "oracle" {
 		// No Go Oracle client: compare source and target through the engine.
-		if err := oracleCompare(ctx, lab, spec, ports.tidb); err != nil {
-			return err
+		// Retry until the incremental changes are visible, a count probe alone
+		// can pass before the changed rows land.
+		if err := waitUntilOrExit(ctx, 3*time.Minute, 2*time.Second, handle, func() error {
+			return oracleCompare(ctx, lab, spec, ports.tidb)
+		}); err != nil {
+			return fmt.Errorf("oracle compare did not converge: %w", err)
 		}
 		return nil
 	}
@@ -494,16 +498,22 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 	if c.SourceQuery != "" {
 		sourceQuery = c.SourceQuery
 	}
-	src, err := Snapshot(ctx, source, sourceReplace(sourceQuery), c.Columns)
-	if err != nil {
-		return fmt.Errorf("snapshot source: %w", err)
-	}
-	dst, err := Snapshot(ctx, target, replace(targetQueryFor(c.Source, c.Query)), c.Columns)
-	if err != nil {
-		return fmt.Errorf("snapshot target: %w", err)
-	}
-	if _, err := AssertConsistent(c.CaseID, src, dst); err != nil {
+	// Re-read both sides until they agree: an update/delete probe that only
+	// counts rows is true before the change reaches TiDB, and comparing once
+	// would race the applier.
+	if err := waitUntilOrExit(ctx, 2*time.Minute, time.Second, handle, func() error {
+		src, err := Snapshot(ctx, source, sourceReplace(sourceQuery), c.Columns)
+		if err != nil {
+			return fmt.Errorf("snapshot source: %w", err)
+		}
+		dst, err := Snapshot(ctx, target, replace(targetQueryFor(c.Source, c.Query)), c.Columns)
+		if err != nil {
+			return fmt.Errorf("snapshot target: %w", err)
+		}
+		_, err = AssertConsistent(c.CaseID, src, dst)
 		return err
+	}); err != nil {
+		return fmt.Errorf("rows did not converge: %w", err)
 	}
 	return nil
 }
@@ -516,9 +526,9 @@ func targetQueryFor(source, query string) string {
 	case "mssql":
 		// SQL Server quotes identifiers with [name]; TiDB uses backticks.
 		return strings.NewReplacer("[", "`", "]", "`").Replace(query)
-	case "oracle":
-		// Oracle quotes identifiers with "name"; string literals in the corpus
-		// use single quotes, so a double quote is always an identifier.
+	case "pg", "oracle":
+		// Both quote identifiers with "name" (string literals use single
+		// quotes in the corpus); the TiDB target needs backticks.
 		return strings.ReplaceAll(query, `"`, "`")
 	default:
 		return query

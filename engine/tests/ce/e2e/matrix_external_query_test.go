@@ -15,7 +15,7 @@ import (
 func TestTargetQueryFor(t *testing.T) {
 	cases := []struct{ source, query, want string }{
 		{"mysql", "SELECT `id` FROM `mx_ab`.`t`", "SELECT `id` FROM `mx_ab`.`t`"},
-		{"pg", `SELECT "id" FROM "mx_ab"."t"`, `SELECT "id" FROM "mx_ab"."t"`},
+		{"pg", `SELECT "id" FROM "mx_ab"."t"`, "SELECT `id` FROM `mx_ab`.`t`"},
 		{"mssql", "SELECT [customerid], [firstname] FROM {schema}.[customer] ORDER BY [customerid]",
 			"SELECT `customerid`, `firstname` FROM {schema}.`customer` ORDER BY `customerid`"},
 		{"oracle", `SELECT "invoicelineid", "unitprice" FROM {schema}."invoiceline" ORDER BY "invoicelineid"`,
@@ -76,5 +76,21 @@ func TestWaitUntilOrExitSucceeds(t *testing.T) {
 	if err := waitUntilOrExit(context.Background(), time.Second, 10*time.Millisecond, handle,
 		func() error { return nil }); err != nil {
 		t.Fatalf("live applier wait failed: %v", err)
+	}
+}
+
+// TestTerminateSQL pins the Oracle fix: sqlplus exits 0 without executing a
+// statement that has no ";" terminator.
+func TestTerminateSQL(t *testing.T) {
+	cases := map[string]string{
+		"CREATE TABLE t (id NUMBER)":    "CREATE TABLE t (id NUMBER);",
+		"CREATE TABLE t (id NUMBER);":   "CREATE TABLE t (id NUMBER);",
+		"  insert into t values (1) \n": "insert into t values (1);",
+		"":                              "",
+	}
+	for in, want := range cases {
+		if got := terminateSQL(in); got != want {
+			t.Errorf("terminateSQL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

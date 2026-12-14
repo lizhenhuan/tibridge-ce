@@ -104,7 +104,10 @@ func (c *Compose) RunStdin(ctx context.Context, timeout time.Duration, input str
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, c.redact(stderr.String()))
+		// sqlplus prints ORA- errors on stdout, not stderr, so a failure without
+		// stdout hides the actual cause.
+		return "", fmt.Errorf("docker %s: %w: stdout=%s stderr=%s", strings.Join(args, " "), err,
+			c.redact(stdout.String()), c.redact(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

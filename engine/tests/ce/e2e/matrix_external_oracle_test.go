@@ -66,8 +66,20 @@ func oracleRunSQL(ctx context.Context, lab *Compose, pdb bool, stmt string) (str
 	if pdb {
 		script += "alter session set container=" + oraclePDB + ";\n"
 	}
-	script += stmt + "\nexit\n"
+	// sqlplus silently does nothing for a statement without a terminator but
+	// still exits 0, so the corpus DDL must be terminated here.
+	script += terminateSQL(stmt) + "\nexit\n"
 	return lab.RunStdin(ctx, 10*time.Minute, script, "exec", "-T", "oracle", "sqlplus", "-s", "/ as sysdba")
+}
+
+// terminateSQL makes a single SQL*Plus statement executable. A CREATE TABLE
+// without ";" is accepted with exit 0 but never runs.
+func terminateSQL(stmt string) string {
+	stmt = strings.TrimSpace(stmt)
+	if stmt != "" && !strings.HasSuffix(stmt, ";") {
+		stmt += ";"
+	}
+	return stmt
 }
 
 // oracleCaseOwner is the PDB user that owns one case's table; Oracle caps
