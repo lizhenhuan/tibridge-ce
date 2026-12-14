@@ -169,6 +169,14 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 ## 10. 变更清单
 
-- 23 个 commit，108 个文件，+17660 / −11；
-- 业务源码零改动（仅测试、Makefile、文档）；
-- 唯一的业务修复拆在独立分支 `fix/mssql-cdc-enable-retry`。
+- 26 个 commit，110 个文件，+19,000 行左右（以 `git diff --stat c26ed69..HEAD` 为准）；
+- 其中**业务源码只有 1 处**：`web/frontend/src/components/SyncPanel.vue` 12 行（见 10.1），其余为测试、Makefile、文档；
+- 服务端产品修复拆在独立分支 `fix/mssql-cdc-enable-retry`（SQL Server CDC 14258 重试）。
+
+### 10.1 附带的前端时序修复
+
+测试过程中发现并修复了一个用户可见的时序 bug：compare 页的统计卡与搜索框在任务列表读完之前就渲染，慢网络下会显示「四个数字全是 `—`」或「只有搜索框没有卡片」。
+
+- 改动：`SyncPanel.vue` 两处 `v-if` 增加 `tasksLoaded` 门控，并删除门控后不可达的四个三元；12 行。
+- 测试：`web/frontend/tests/compare-stats-loading.test.mjs` 7 例，回退源码会红。
+- 该修复与测试体系的其余部分相互独立；如希望测试 PR 保持「零源码改动」，可以把这一个 commit（`0108a1a`）单独拆成前端修复 PR。
