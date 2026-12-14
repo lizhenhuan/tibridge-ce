@@ -169,7 +169,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 ## 10. 变更清单与 PR 基线
 
-**PR 基线是 fork 当前 `main`（`c26ed69`，作者 fuyue，内容是 MySQL 5.7 一致性快照与 resync 修复）。** 本分支直接基于该提交，因此 PR 范围应是 `c26ed69..HEAD`（相对 main），而不是更早的 `841ef4b`。
+**PR 基线是上游 `main` 与 fork `main` 共同的 HEAD `c26ed69`（作者 fuyue，内容是 MySQL 5.7 一致性快照与 resync 修复）。** 两条 main 都已包含该提交，因此 PR 范围是 `c26ed69..HEAD`，可以直接向上游 `motease/tibridge-ce` 提交。
 
 - `c26ed69..HEAD`：**31 个 commit，112 个文件，+18783 / −11**；
 - 其中**业务源码只有 1 处**：`web/frontend/src/components/SyncPanel.vue` 12 行（见 10.1），其余为测试、Makefile、文档；
