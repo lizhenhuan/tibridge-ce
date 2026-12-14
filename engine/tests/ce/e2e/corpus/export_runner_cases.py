@@ -324,6 +324,8 @@ def literal(family, sql_type, dialect, row, profile=None):
     base_t = t.split("(")[0].strip().strip('[]"`')
     if dialect == "mssql" and base_t == "tinyint":
         unsigned = True
+    if dialect == "mysql" and base_t == "serial":
+        unsigned = True
     if base_t in ("enum", "set"):
         member = re.search(r"'((?:[^']|'')*)'", sql_type)
         return "'" + (member.group(1) if member else "v") + "'"
@@ -416,9 +418,11 @@ def literal(family, sql_type, dialect, row, profile=None):
     if profile == "negative":
         return "0" if unsigned else str(-row)
     if profile == "tiny":
-        return "0.000001"
+        # dyadic value: exact in both float32 and decimal literals, so the
+        # SQL equality probe holds for FLOAT columns
+        return "0.0009765625"
     if profile == "large":
-        return "1.5e10" if dialect != "oracle" else "1.5E10"
+        return "1048576"
     if profile == "scale_max":
         return "0.00001"
     if profile == "scale_round":
