@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: ce
       POSTGRES_PASSWORD: ${CE_LAB_PASSWORD:?set CE_LAB_PASSWORD}
-    command: ["postgres", "-c", "wal_level=logical"]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=64", "-c", "max_wal_senders=64"]
     ports: ["127.0.0.1::5432"]
   mysql:
     image: mysql:8.4
