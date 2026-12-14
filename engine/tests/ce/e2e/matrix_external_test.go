@@ -41,6 +41,18 @@ type externalMatrixFile struct {
 
 const envExternalCases = "TIBRIDGE_E2E_CASES"
 
+// mssqlCorpusDatabase keeps every SQL Server case in one database: a database
+// per case would spawn a capture job per case, while a schema per case already
+// isolates the tables and capture instances.
+const mssqlCorpusDatabase = "corpus_e2e"
+
+// externalLabPorts are the loopback ports the external runner needs.
+type externalLabPorts struct {
+	mysql string
+	tidb  string
+	mssql string
+}
+
 // TestExternalMatrixCases runs a generated case list on a long-lived lab. The
 // containers start once; each case gets its own schema and is dropped after the
 // row-by-row comparison, so thousands of cases do not pay the compose cost.
@@ -65,49 +77,84 @@ func TestExternalMatrixCases(t *testing.T) {
 	defer cancel()
 
 	services := []string{"mysql", "tidb"}
+	profiles := []string{"tidb"}
+	var needPG, needMSSQL bool
 	for _, c := range list.Cases {
-		if c.Source == "pg" {
-			services = append(services, "pg")
-			break
+		switch c.Source {
+		case "pg":
+			needPG = true
+		case "mssql":
+			needMSSQL = true
 		}
+	}
+	if needPG {
+		services = append(services, "pg")
+	}
+	if needMSSQL {
+		services = append(services, "mssql")
+		profiles = append(profiles, "mssql")
 	}
 	project := &Compose{t: t, project: lab.project + "-ext", file: lab.file, password: lab.password,
 		results: filepath.Join(lab.results, "external")}
 	if err := os.MkdirAll(project.results, 0o700); err != nil {
 		t.Fatalf("create results dir: %v", err)
 	}
-	if err := project.Up(ctx, nil, services...); err != nil {
+	if err := project.Up(ctx, profiles, services...); err != nil {
 		t.Fatalf("start lab: %v", err)
 	}
 	defer func() { _ = project.Down(context.Background()) }()
 
-	mysqlPort, err := project.Port(ctx, "mysql", 3306)
-	if err != nil {
+	ports := externalLabPorts{}
+	if ports.mysql, err = project.Port(ctx, "mysql", 3306); err != nil {
 		t.Fatalf("mysql port: %v", err)
 	}
-	tidbPort, err := project.Port(ctx, "tidb", 4000)
-	if err != nil {
+	if ports.tidb, err = project.Port(ctx, "tidb", 4000); err != nil {
 		t.Fatalf("tidb port: %v", err)
 	}
-	target, err := project.MySQLPortAs(ctx, tidbPort, "", "")
+	if needMSSQL {
+		if ports.mssql, err = project.Port(ctx, "mssql", 1433); err != nil {
+			t.Fatalf("mssql port: %v", err)
+		}
+		admin, err := project.MSSQLPort(ctx, ports.mssql, "master")
+		if err != nil {
+			t.Fatalf("connect mssql master: %v", err)
+		}
+		// IF DB_ID guards a lab that survives a failed run, as the compose
+		// project stays up between reruns.
+		if _, err := admin.ExecContext(ctx, "IF DB_ID(N'"+mssqlCorpusDatabase+"') IS NULL CREATE DATABASE "+mssqlCorpusDatabase); err != nil {
+			admin.Close()
+			t.Fatalf("create mssql database: %v", err)
+		}
+		admin.Close()
+	}
+	target, err := project.MySQLPortAs(ctx, ports.tidb, "", "")
 	if err != nil {
 		t.Fatalf("connect tidb: %v", err)
 	}
 	defer target.Close()
 
-	var passed, failed int
+	var passed, failed, skipped int
 	for index := range list.Cases {
 		c := list.Cases[index]
 		t.Run(c.CaseID, func(t *testing.T) {
-			if c.Source != "mysql" && c.Source != "pg" {
+			if c.Source != "mysql" && c.Source != "pg" && c.Source != "mssql" {
+				skipped++
 				t.Skipf("source %s is not wired into the external runner yet", c.Source)
 			}
 			if c.Target != "tidb" {
+				skipped++
 				t.Skipf("target %s is not wired into the external runner yet", c.Target)
 			}
 			started := time.Now()
-			err := runExternalCase(ctx, project, target, c, mysqlPort, tidbPort)
-			report := map[string]any{"case_id": c.CaseID, "duration_ms": time.Since(started).Milliseconds()}
+			err := runExternalCase(ctx, project, target, c, ports)
+			report := map[string]any{
+				"case_id":       c.CaseID,
+				"source":        c.Source,
+				"target":        c.Target,
+				"table":         c.Table,
+				"expected_rows": c.ExpectedRows,
+				"duration_ms":   time.Since(started).Milliseconds(),
+			}
 			if err != nil {
 				failed++
 				report["result"] = "fail"
@@ -121,30 +168,33 @@ func TestExternalMatrixCases(t *testing.T) {
 			_ = os.WriteFile(filepath.Join(project.results, safeName(c.CaseID)+".json"), raw, 0o600)
 		})
 	}
-	t.Logf("external matrix: %d passed, %d failed", passed, failed)
+	t.Logf("external matrix: %d passed, %d failed, %d skipped", passed, failed, skipped)
 }
 
 func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c externalMatrixCase,
-	mysqlPort, tidbPort string) error {
+	ports externalLabPorts) error {
 	schema := "mx_" + randomHex(6)
 	replace := func(s string) string { return strings.ReplaceAll(s, "{schema}", schema) }
 
 	var source *sql.DB
+	var cleanup func()
 	var sourcePort string
 	var sourceDatabase string
 	switch c.Source {
 	case "mysql":
 		var err error
-		source, err = lab.MySQLPortAs(ctx, mysqlPort, "", lab.password)
+		source, err = lab.MySQLPortAs(ctx, ports.mysql, "", lab.password)
 		if err != nil {
 			return fmt.Errorf("connect mysql source: %w", err)
 		}
-		sourcePort = mysqlPort
+		sourcePort = ports.mysql
 		if _, err := source.ExecContext(ctx, "CREATE DATABASE "+schema); err != nil {
 			source.Close()
 			return fmt.Errorf("create source database: %w", err)
 		}
-		defer func() { _, _ = source.ExecContext(context.Background(), "DROP DATABASE "+schema) }()
+		cleanup = func() {
+			_, _ = source.ExecContext(context.Background(), "DROP DATABASE "+schema)
+		}
 	case "pg":
 		pgPort, err := lab.Port(ctx, "pg", 5432)
 		if err != nil {
@@ -160,9 +210,29 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 			source.Close()
 			return fmt.Errorf("create source schema: %w", err)
 		}
-		defer func() { _, _ = source.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE") }()
+		cleanup = func() {
+			_, _ = source.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		}
+	case "mssql":
+		var err error
+		source, err = lab.MSSQLPort(ctx, ports.mssql, mssqlCorpusDatabase)
+		if err != nil {
+			return fmt.Errorf("connect mssql source: %w", err)
+		}
+		sourcePort = ports.mssql
+		sourceDatabase = mssqlCorpusDatabase
+		if _, err := source.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+			source.Close()
+			return fmt.Errorf("create source schema: %w", err)
+		}
+		cleanup = func() { dropMSSQLCase(source, schema, c.Table) }
 	}
-	defer source.Close()
+	defer func() {
+		if cleanup != nil {
+			cleanup()
+		}
+		source.Close()
+	}()
 
 	if _, err := target.ExecContext(ctx, "CREATE DATABASE "+schema); err != nil {
 		return fmt.Errorf("create target database: %w", err)
@@ -183,7 +253,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 
 	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
 		Source: c.Source, SourcePort: sourcePort, SourceDatabase: sourceDatabase,
-		Target: c.Target, TargetPort: tidbPort, TargetPassword: "",
+		Target: c.Target, TargetPort: ports.tidb, TargetPassword: "",
 		SourceTable: schema + "." + c.Table, TargetTable: schema + "." + c.Table,
 		Applier: safeName(c.CaseID),
 	})
@@ -191,12 +261,16 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		return fmt.Errorf("start applier: %w", err)
 	}
 	defer handle.Stop()
+	// expected_rows is the snapshot row count; a negative value keeps the
+	// legacy default because the contract may omit the field.
 	rows := c.ExpectedRows
-	if rows <= 0 {
+	if rows < 0 {
 		rows = 1024
 	}
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+schema+"."+c.Table, rows, 10*time.Minute); err != nil {
-		return fmt.Errorf("snapshot: %w", err)
+	if rows > 0 {
+		if err := waitRows(ctx, target, countQuery(schema, c.Table), rows, 10*time.Minute); err != nil {
+			return fmt.Errorf("snapshot: %w", err)
+		}
 	}
 	if len(c.IncrementalSQL) > 0 {
 		for _, stmt := range c.IncrementalSQL {
@@ -205,9 +279,10 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 			}
 		}
 		if c.ProbeQuery != "" {
+			probe := replace(targetQueryFor(c.Source, c.ProbeQuery))
 			if err := waitUntil(ctx, 5*time.Minute, func() error {
 				var got string
-				if err := target.QueryRowContext(ctx, replace(c.ProbeQuery)).Scan(&got); err != nil {
+				if err := target.QueryRowContext(ctx, probe).Scan(&got); err != nil {
 					return err
 				}
 				if got != c.ProbeExpect {
@@ -220,12 +295,11 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		}
 	}
 
-	query := replace(c.Query)
-	src, err := Snapshot(ctx, source, query, c.Columns)
+	src, err := Snapshot(ctx, source, replace(c.Query), c.Columns)
 	if err != nil {
 		return fmt.Errorf("snapshot source: %w", err)
 	}
-	dst, err := Snapshot(ctx, target, query, c.Columns)
+	dst, err := Snapshot(ctx, target, replace(targetQueryFor(c.Source, c.Query)), c.Columns)
 	if err != nil {
 		return fmt.Errorf("snapshot target: %w", err)
 	}
@@ -233,6 +307,40 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		return err
 	}
 	return nil
+}
+
+// targetQueryFor rewrites the source's identifier quoting into the MySQL/TiDB
+// dialect the target uses. The corpus emits each case's query in the source
+// dialect, but the target is always TiDB here.
+func targetQueryFor(source, query string) string {
+	switch source {
+	case "mssql":
+		// SQL Server quotes identifiers with [name]; TiDB uses backticks.
+		return strings.NewReplacer("[", "`", "]", "`").Replace(query)
+	case "oracle":
+		// Oracle quotes identifiers with "name"; string literals in the corpus
+		// use single quotes, so a double quote is always an identifier.
+		return strings.ReplaceAll(query, `"`, "`")
+	default:
+		return query
+	}
+}
+
+func countQuery(schema, table string) string {
+	return "SELECT COUNT(*) FROM `" + schema + "`.`" + table + "`"
+}
+
+// dropMSSQLCase removes the capture instance before the table, then the empty
+// schema, so a rerun starts without CDC metadata or a leftover table.
+func dropMSSQLCase(db *sql.DB, schema, table string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, _ = db.ExecContext(ctx, `IF EXISTS (SELECT 1 FROM cdc.change_tables WHERE source_schema = @p1 AND source_name = @p2)
+    EXEC sys.sp_cdc_disable_table @source_schema = @p1, @source_name = @p2, @capture_instance = N'all';
+IF OBJECT_ID(@p1 + N'.' + @p2, N'U') IS NOT NULL
+    EXEC(N'DROP TABLE ' + QUOTENAME(@p1) + N'.' + QUOTENAME(@p2));
+IF EXISTS (SELECT 1 FROM sys.schemas WHERE name = @p1)
+    EXEC(N'DROP SCHEMA ' + QUOTENAME(@p1));`, schema, table)
 }
 
 func safeName(id string) string {
