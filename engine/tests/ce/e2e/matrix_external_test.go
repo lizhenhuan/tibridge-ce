@@ -252,6 +252,7 @@ func TestExternalMatrixCases(t *testing.T) {
 func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c externalMatrixCase,
 	ports externalLabPorts, ora *oracleLab) error {
 	schema := "mx_" + randomHex(6)
+	applier := safeName(c.CaseID)
 	sourceSchema := schema
 	replace := func(s string) string { return strings.ReplaceAll(s, "{schema}", schema) }
 	sourceReplace := replace
@@ -304,6 +305,9 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		cleanup = func() {
 			_, _ = source.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 		}
+		// A logical slot outlives a killed applier; without dropping it the
+		// lab hits max_replication_slots after a handful of cases.
+		defer dropPGSlot(source, pgSlotName(applier))
 	case "mssql":
 		var err error
 		source, err = lab.MSSQLPort(ctx, ports.mssql, mssqlCorpusDatabase)
@@ -381,7 +385,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		Source: c.Source, SourcePort: sourcePort, SourceDatabase: sourceDatabase,
 		Target: c.Target, TargetPort: ports.tidb, TargetPassword: "",
 		SourceTable: sourceTable, TargetTable: schema + "." + c.Table,
-		Applier: safeName(c.CaseID),
+		Applier: applier,
 	}
 	if c.Source == "oracle" {
 		spec.SourceUser = ora.captureUser
@@ -548,6 +552,55 @@ func envDuration(name string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+// pgSlotName is the default slot the applier uses: ticdc_ plus the lower-case
+// applier name, 63 bytes at most.
+func pgSlotName(applier string) string {
+	var b strings.Builder
+	b.WriteString("ticdc_")
+	for _, r := range strings.ToLower(applier) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	name := b.String()
+	if len(name) > 63 {
+		name = name[:63]
+	}
+	return name
+}
+
+// dropPGSlot releases the slot after the applier stopped, terminating a
+// lingering walsender first. A slot that was never created is a no-op.
+func dropPGSlot(db *sql.DB, slot string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for attempt := 0; attempt < 5; attempt++ {
+		var active sql.NullInt64
+		if err := db.QueryRowContext(ctx,
+			"SELECT active_pid FROM pg_replication_slots WHERE slot_name = $1", slot).Scan(&active); err != nil {
+			return
+		}
+		if active.Valid {
+			_, _ = db.ExecContext(ctx, "SELECT pg_terminate_backend($1)", active.Int64)
+		}
+		result, err := db.ExecContext(ctx,
+			"SELECT pg_drop_replication_slot($1) FROM pg_replication_slots WHERE slot_name = $1 AND active = false", slot)
+		if err == nil {
+			if affected, _ := result.RowsAffected(); affected == 0 {
+				return
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 func countQuery(schema, table string) string {

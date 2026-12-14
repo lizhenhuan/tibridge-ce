@@ -79,6 +79,17 @@ func TestWaitUntilOrExitSucceeds(t *testing.T) {
 	}
 }
 
+// TestPGSlotName pins the slot the runner drops after each case.
+func TestPGSlotName(t *testing.T) {
+	if got, want := pgSlotName("pg2tidb|flow|chinook_pg.employee|update_only"), "ticdc_pg2tidb_flow_chinook_pg_employee_update_only"; got != want {
+		t.Errorf("slot = %q, want %q", got, want)
+	}
+	long := strings.Repeat("a", 80)
+	if got := pgSlotName(long); len(got) != 63 || !strings.HasPrefix(got, "ticdc_") {
+		t.Errorf("long slot = %q (len %d), want ticdc_ prefix and 63 bytes", got, len(got))
+	}
+}
+
 // TestTerminateSQL pins the Oracle fix: sqlplus exits 0 without executing a
 // statement that has no ";" terminator.
 func TestTerminateSQL(t *testing.T) {
