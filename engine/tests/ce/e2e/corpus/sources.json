@@ -1,33 +1,15 @@
 [
   {
-    "id": "pagila_pg",
-    "file": "pagila_pg.sql",
-    "dialect": "postgres",
-    "url": "https://cdn.jsdelivr.net/gh/devrimgunduz/pagila@master/pagila-schema.sql",
-    "project": "pagila (PostgreSQL sample DVD rental database)",
-    "license": "BSD-3-Clause (pagila project)",
-    "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536",
-    "bytes": 89841
-  },
-  {
-    "id": "sakila_mysql",
-    "file": "sakila_mysql.sql",
-    "dialect": "mysql",
-    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/mysql-sakila-db/mysql-sakila-schema.sql",
-    "project": "sakila (MySQL sample database, jOOQ mirror)",
-    "license": "BSD-3-Clause (Oracle sakila sample database)",
-    "sha256": "f2c41c3bf6d6c239941b4f98fb37afad21f6be12b82bf586202529a793ccc2ee",
-    "bytes": 23088
-  },
-  {
-    "id": "sakila_pg",
-    "file": "sakila_pg.sql",
-    "dialect": "postgres",
-    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/postgres-sakila-db/postgres-sakila-schema.sql",
-    "project": "sakila for PostgreSQL, jOOQ mirror",
-    "license": "BSD-3-Clause (Oracle sakila sample database)",
-    "sha256": "eaa8cfc2fd358e70617d31ed3638196982944749929f02e90b980457855bfa48",
-    "bytes": 50732
+    "id": "chinook_mssql",
+    "file": "chinook_mssql.sql",
+    "dialect": "mssql",
+    "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_SqlServer.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "5ea75c9e925ead917d3fabea6ed3cc8c1ff1d036b61e915c94631aafa2b0802b",
+    "bytes": 601344,
+    "tables": 11,
+    "expected_unsupported": []
   },
   {
     "id": "chinook_mysql",
@@ -37,27 +19,54 @@
     "project": "Chinook sample database",
     "license": "MIT",
     "sha256": "68768623bac1fe6f92c317235735c706a54a28cc76ab175c194e99f994dadbd6",
-    "bytes": 600574
-  },
-  {
-    "id": "chinook_pg",
-    "file": "chinook_pg.sql",
-    "dialect": "postgres",
-    "url": "https://cdn.jsdelivr.net/gh/lerocha/chinook-database@master/ChinookDatabase/DataSources/Chinook_PostgreSql.sql",
-    "project": "Chinook sample database",
-    "license": "MIT",
-    "sha256": "e3fde5c1a5b51a2a91429a702c9ca6e69ba56e6c7f5e112724d70c3d03db695e",
-    "bytes": 600200
-  },
-  {
-    "id": "chinook_mssql",
-    "file": "chinook_mssql.sql",
-    "dialect": "mssql",
-    "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_SqlServer.sql",
-    "project": "Chinook sample database",
-    "license": "MIT",
-    "sha256": "5ea75c9e925ead917d3fabea6ed3cc8c1ff1d036b61e915c94631aafa2b0802b",
-    "bytes": 601344
+    "bytes": 600574,
+    "tables": 11,
+    "expected_unsupported": [
+      {
+        "table": "Album",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Artist",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Customer",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Employee",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Genre",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Invoice",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "InvoiceLine",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "MediaType",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Playlist",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "PlaylistTrack",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Track",
+        "reason": "invalid_identifier"
+      }
+    ]
   },
   {
     "id": "chinook_oracle",
@@ -67,7 +76,21 @@
     "project": "Chinook sample database",
     "license": "MIT",
     "sha256": "9f09481f725af60a98f57ecd526b97c56b65b0056729e96f35e2ab711ea248f7",
-    "bytes": 613709
+    "bytes": 613709,
+    "tables": 10,
+    "expected_unsupported": []
+  },
+  {
+    "id": "chinook_pg",
+    "file": "chinook_pg.sql",
+    "dialect": "postgres",
+    "url": "https://cdn.jsdelivr.net/gh/lerocha/chinook-database@master/ChinookDatabase/DataSources/Chinook_PostgreSql.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "e3fde5c1a5b51a2a91429a702c9ca6e69ba56e6c7f5e112724d70c3d03db695e",
+    "bytes": 600200,
+    "tables": 11,
+    "expected_unsupported": []
   },
   {
     "id": "employees_mysql",
@@ -77,7 +100,538 @@
     "project": "MySQL employees sample database (test_db)",
     "license": "CC-BY-SA-3.0",
     "sha256": "cfe3f89f7b21326c516ba65d253e35e795877e9bb60c388520d915f348403a9a",
-    "bytes": 4193
+    "bytes": 4193,
+    "tables": 6,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_binlog_metadata_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/binlog_metadata_test.sql",
+    "tables": 1,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_charset_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/charset_test.sql",
+    "tables": 21,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_column_type_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-pipeline-connectors/flink-cdc-pipeline-connector-mysql/src/test/resources/ddl/column_type_test.sql",
+    "tables": 3,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_column_type_test_mysql8",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-pipeline-connectors/flink-cdc-pipeline-connector-mysql/src/test/resources/ddl/column_type_test_mysql8.sql",
+    "tables": 3,
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+      },
+      {
+        "table": "common_types",
+        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_customer",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/customer.sql",
+    "tables": 14,
+    "expected_unsupported": [
+      {
+        "table": "prefix_customers",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_1",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_even_dist",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_sparse_dist",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_no_pk",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "address",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "default_value_test",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_customer3.0",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/customer3.0.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "0",
+        "reason": "invalid_identifier,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_date_convert_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/date_convert_test.sql",
+    "tables": 1,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_inventory",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/inventory.sql",
+    "tables": 9,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "products_no_pk",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "products_on_hand",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "orders",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "category",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "multi_max_table",
+        "reason": "reserved_identifier"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_mysql_inventory",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-source-e2e-tests/src/test/resources/ddl/mysql_inventory.sql",
+    "tables": 6,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "products_source",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "products_sink",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "mongodb_products_sink",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "ob_products_sink",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_polardbx_ddl_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/polardbx_ddl_test.sql",
+    "tables": 4,
+    "expected_unsupported": [
+      {
+        "table": "orders",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "orders_with_multi_pks",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "polardbx_full_types",
+        "reason": "invalid_identifier"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_user_1",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/user_1.sql",
+    "tables": 2,
+    "expected_unsupported": [
+      {
+        "table": "user_table_1_1",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "user_table_1_2",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_cdc_user_2",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/user_2.sql",
+    "tables": 2,
+    "expected_unsupported": [
+      {
+        "table": "user_table_2_1",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "user_table_2_2",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_connectors_column_type_test",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc-connectors)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc-connectors@bb7a7b8c/flink-connector-mysql-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_connectors_column_type_test_mysql8",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc-connectors)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc-connectors@bb7a7b8c/flink-connector-mysql-cdc/src/test/resources/ddl/column_type_test_mysql8.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_mysql_connectors_customer",
+    "dialect": "mysql",
+    "project": "Flink CDC test resources (flink-cdc-connectors)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc-connectors@bb7a7b8c/flink-connector-mysql-cdc/src/test/resources/ddl/customer.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "customers_no_pk",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_oracle_cdc_column_type_test",
+    "dialect": "oracle",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oracle-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "FULL_TYPES",
+        "reason": "no_tidb_mapping:location:SDO_GEOMETRY"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_oracle_cdc_customer",
+    "dialect": "oracle",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oracle-cdc/src/test/resources/ddl/customer.sql",
+    "tables": 3,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_oracle_cdc_product",
+    "dialect": "oracle",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oracle-cdc/src/test/resources/ddl/product.sql",
+    "tables": 2,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_oracle_connectors_activate-archivelog",
+    "dialect": "oracle",
+    "project": "Flink CDC test resources (flink-cdc-connectors)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc-connectors@bb7a7b8c/flink-connector-oracle-cdc/src/test/resources/docker/assets/activate-archivelog.sql",
+    "tables": 2,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_postgres_cdc_column_type_test",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-postgres-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_postgres_cdc_customer",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-postgres-cdc/src/test/resources/ddl/customer.sql",
+    "tables": 3,
+    "expected_unsupported": [
+      {
+        "table": "customers",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_1",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "customers_no_pk",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_postgres_cdc_index_type_test",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-postgres-cdc/src/test/resources/ddl/index_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "functional_unique_index",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_postgres_cdc_postgres_inventory",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-source-e2e-tests/src/test/resources/ddl/postgres_inventory.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_postgres_cdc_replica_identity",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-postgres-cdc/src/test/resources/ddl/replica_identity.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_postgres_connectors_column_type_test",
+    "dialect": "postgres",
+    "project": "Flink CDC test resources (flink-cdc-connectors)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc-connectors@bb7a7b8c/flink-connector-postgres-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": []
+  },
+  {
+    "id": "flinkcdc_sqlserver_cdc_column_type_test",
+    "dialect": "sqlserver",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-sqlserver-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_sqlserver_cdc_customer",
+    "dialect": "sqlserver",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-sqlserver-cdc/src/test/resources/ddl/customer.sql",
+    "tables": 3,
+    "expected_unsupported": [
+      {
+        "table": "customers",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      },
+      {
+        "table": "customers_1",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      },
+      {
+        "table": "evenly_shopping_cart",
+        "reason": "dialect_not_in_runner_contract"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_sqlserver_cdc_inventory",
+    "dialect": "sqlserver",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-sqlserver-cdc/src/test/resources/ddl/inventory.sql",
+    "tables": 3,
+    "expected_unsupported": [
+      {
+        "table": "products_on_hand",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      },
+      {
+        "table": "customers",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      },
+      {
+        "table": "orders",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_sqlserver_cdc_product",
+    "dialect": "sqlserver",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-sqlserver-cdc/src/test/resources/ddl/product.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_sqlserver_cdc_sqlserver_inventory",
+    "dialect": "sqlserver",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-source-e2e-tests/src/test/resources/ddl/sqlserver_inventory.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_tidb_cdc_column_type_test",
+    "dialect": "tidb",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-tidb-cdc/src/test/resources/ddl/column_type_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "dialect_not_in_runner_contract"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_tidb_cdc_region_switch_test",
+    "dialect": "tidb",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-tidb-cdc/src/test/resources/ddl/region_switch_test.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "t1",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
+  },
+  {
+    "id": "flinkcdc_tidb_cdc_tidb_inventory",
+    "dialect": "tidb",
+    "project": "Flink CDC test resources (flink-cdc)",
+    "license": "Apache-2.0",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-source-e2e-tests/src/test/resources/ddl/tidb_inventory.sql",
+    "tables": 1,
+    "expected_unsupported": [
+      {
+        "table": "products",
+        "reason": "dialect_not_in_runner_contract,no_primary_key"
+      }
+    ]
   },
   {
     "id": "northwind_mssql",
@@ -87,7 +641,43 @@
     "project": "Northwind sample database (Microsoft sql-server-samples)",
     "license": "MIT",
     "sha256": "3cc62b3fca6d244a47dbde698b809331e4f85988a0685b2b370717d431e94871",
-    "bytes": 1049720
+    "bytes": 1049720,
+    "tables": 13,
+    "expected_unsupported": [
+      {
+        "table": "Order",
+        "reason": "reserved_identifier"
+      }
+    ]
+  },
+  {
+    "id": "sakila_mysql",
+    "file": "sakila_mysql.sql",
+    "dialect": "mysql",
+    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/mysql-sakila-db/mysql-sakila-schema.sql",
+    "project": "sakila (MySQL sample database, jOOQ mirror)",
+    "license": "BSD-3-Clause (Oracle sakila sample database)",
+    "sha256": "f2c41c3bf6d6c239941b4f98fb37afad21f6be12b82bf586202529a793ccc2ee",
+    "bytes": 23088,
+    "tables": 16,
+    "expected_unsupported": []
+  },
+  {
+    "id": "sakila_pg",
+    "file": "sakila_pg.sql",
+    "dialect": "postgres",
+    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/postgres-sakila-db/postgres-sakila-schema.sql",
+    "project": "sakila for PostgreSQL, jOOQ mirror",
+    "license": "BSD-3-Clause (Oracle sakila sample database)",
+    "sha256": "eaa8cfc2fd358e70617d31ed3638196982944749929f02e90b980457855bfa48",
+    "bytes": 50732,
+    "tables": 15,
+    "expected_unsupported": [
+      {
+        "table": "film",
+        "reason": "no_tidb_mapping:rating:mpaa_rating"
+      }
+    ]
   },
   {
     "id": "wordpress_mysql",
@@ -97,7 +687,36 @@
     "project": "WordPress core schema (wp-admin/includes/schema.php)",
     "license": "GPL-2.0-or-later",
     "sha256": "777dada6fcb9e2b6e17c9084216e6e7349a1aa3cf14875b313407d975f68f907",
-    "bytes": 45638
+    "bytes": 45638,
+    "tables": 18,
+    "expected_unsupported": [
+      {
+        "table": "wp_comments",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "wp_posts",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "wp_users",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "wp_registration_log",
+        "reason": "invalid_identifier"
+      }
+    ]
+  },
+  {
+    "id": "pagila_pg",
+    "file": "pagila_pg.sql",
+    "dialect": "postgres",
+    "url": "https://cdn.jsdelivr.net/gh/devrimgunduz/pagila@master/pagila-schema.sql",
+    "project": "pagila (PostgreSQL sample DVD rental database)",
+    "license": "BSD-3-Clause (pagila project)",
+    "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536",
+    "bytes": 89841
   },
   {
     "id": "flinkcdc_candidates",

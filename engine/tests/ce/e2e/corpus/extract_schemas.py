@@ -32,7 +32,8 @@ def strip_sql_comments(text: str) -> str:
 
 def strip_php_noise(text: str) -> str:
     """WordPress keeps DDL inside PHP strings: drop interpolations and quotes."""
-    text = re.sub(r"\{\$[^}]*\}", "wp_", text)
+    text = re.sub(r"\{\$wpdb->([A-Za-z_]+)\}", r"wp_\1", text)
+    text = re.sub(r"\$wpdb->([A-Za-z_]+)", r"wp_\1", text)
     text = re.sub(r"\{\$[^}]*\}", "wp_", text)
     text = text.replace('".', "").replace('"', "'")
     return text
@@ -262,7 +263,7 @@ def main():
     sources = []
     if sources_path.exists():
         sources = json.loads(sources_path.read_text())
-    by_file = {s["file"]: s for s in sources}
+    by_file = {s["file"]: s for s in sources if "file" in s}
     tables = []
     seen = set()
     for path in sorted(DDL_DIR.glob("*")):

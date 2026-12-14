@@ -6624,7 +6624,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->termmeta",
+      "table": "wp_termmeta",
       "columns": [
         {
           "name": "meta_id",
@@ -6683,7 +6683,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->terms",
+      "table": "wp_terms",
       "columns": [
         {
           "name": "term_id",
@@ -6742,7 +6742,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->term_taxonomy",
+      "table": "wp_term_taxonomy",
       "columns": [
         {
           "name": "term_taxonomy_id",
@@ -6821,7 +6821,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->term_relationships",
+      "table": "wp_term_relationships",
       "columns": [
         {
           "name": "object_id",
@@ -6869,7 +6869,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->commentmeta",
+      "table": "wp_commentmeta",
       "columns": [
         {
           "name": "meta_id",
@@ -6928,7 +6928,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->comments",
+      "table": "wp_comments",
       "columns": [
         {
           "name": "comment_ID",
@@ -7096,7 +7096,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->links",
+      "table": "wp_links",
       "columns": [
         {
           "name": "link_id",
@@ -7233,7 +7233,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->options",
+      "table": "wp_options",
       "columns": [
         {
           "name": "option_id",
@@ -7293,7 +7293,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->postmeta",
+      "table": "wp_postmeta",
       "columns": [
         {
           "name": "meta_id",
@@ -7352,7 +7352,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->posts",
+      "table": "wp_posts",
       "columns": [
         {
           "name": "ID",
@@ -7596,7 +7596,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->users",
+      "table": "wp_users",
       "columns": [
         {
           "name": "ID",
@@ -7712,7 +7712,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->usermeta",
+      "table": "wp_usermeta",
       "columns": [
         {
           "name": "umeta_id",
@@ -7771,7 +7771,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->blogs",
+      "table": "wp_blogs",
       "columns": [
         {
           "name": "blog_id",
@@ -7902,7 +7902,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->blogmeta",
+      "table": "wp_blogmeta",
       "columns": [
         {
           "name": "meta_id",
@@ -7961,7 +7961,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->registration_log",
+      "table": "wp_registration_log",
       "columns": [
         {
           "name": "ID",
@@ -8026,7 +8026,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->site",
+      "table": "wp_site",
       "columns": [
         {
           "name": "id",
@@ -8073,7 +8073,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->sitemeta",
+      "table": "wp_sitemeta",
       "columns": [
         {
           "name": "meta_id",
@@ -8132,7 +8132,7 @@
       "project": "WordPress core schema (wp-admin/includes/schema.php)",
       "license": "GPL-2.0-or-later",
       "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
-      "table": "$wpdb->signups",
+      "table": "wp_signups",
       "columns": [
         {
           "name": "signup_id",

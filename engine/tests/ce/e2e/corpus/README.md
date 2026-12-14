@@ -85,12 +85,20 @@ python3 export_runner_cases.py --out all-forward.json --all  # every eligible fo
 ```
 
 `pilot-1000.json.gz` holds the first 1,000 cases (deterministic selection by
-sha256 of `case_id`). Exportable forward cases: mysql 1,622 / pg 979 /
-mssql 898 / oracle 541. The runner currently executes mysql and pg sources into
+sha256 of `case_id`). Exportable forward cases: mysql 2,080 / pg 979 /
+mssql 898 / oracle 541 (4,498). The runner currently executes mysql and pg sources into
 TiDB; mssql/oracle rows are emitted so the pilot mix is reviewable and are
 skipped by the runner (`source ... is not wired into the external runner yet`).
-Tables whose identifiers are mixed-case, reserved words, or whose column types
-have no TiDB mapping are excluded from the export (71 tables).
+Tables that the runner export cannot express are **not** dropped silently:
+`sources.json` lists them per source under `expected_unsupported` with a reason
+(`no_primary_key`, `reserved_identifier`, `invalid_identifier`,
+`no_tidb_mapping:<column>:<type>`, `dialect_not_in_runner_contract`;
+`annotate_sources.py` regenerates the list). Currently 69 tables are excluded:
+41 Flink no-PK shapes, reserved-word tables (`with`, WordPress variables),
+Spatial/ENUM vector columns, and TiDB-source/TiDB-target rows for routes the
+external runner does not wire yet. Re-run order: `extract_schemas.py` →
+`annotate_sources.py` → `gen_cases.py` → `export_runner_cases.py` →
+`verify_corpus.py`.
 
 ## Adding schemas
 
