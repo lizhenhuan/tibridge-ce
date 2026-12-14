@@ -56,6 +56,11 @@ func TestTypeMatrixCatalogue(t *testing.T) {
 		t.Fatalf("MatrixCaseCount()=%d but the catalogue holds %d unique cases", count, len(seenCase))
 	}
 	t.Logf("type matrix: %d sources, %d types, %d cases", len(sources), countTypes(sources), count)
+	t.Logf("schema matrix: %d shapes; reverse matrix: %d cases", SchemaCaseCount(), ReverseCaseCount())
+	t.Logf("grand total: %d cases", count+SchemaCaseCount()+ReverseCaseCount())
+
+	validateSchemaMatrix(t)
+	validateReverseMatrix(t)
 
 	if out := os.Getenv("TIBRIDGE_E2E_MATRIX_OUT"); out != "" {
 		if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
@@ -83,4 +88,69 @@ func countTypes(sources []MatrixSource) int {
 		total += len(source.Types)
 	}
 	return total
+}
+
+func validateSchemaMatrix(t *testing.T) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, schema := range SchemaMatrix() {
+		if schema.ID == "" || schema.Description == "" {
+			t.Fatalf("schema entry with empty ID or description: %+v", schema)
+		}
+		if seen[schema.ID] {
+			t.Fatalf("schema %q is declared twice", schema.ID)
+		}
+		seen[schema.ID] = true
+		if len(schema.Columns) == 0 {
+			t.Fatalf("schema %s has no columns", schema.ID)
+		}
+		if !schema.ExpectRejected && len(schema.PrimaryKey) == 0 {
+			t.Fatalf("schema %s has no primary key but is not marked rejected", schema.ID)
+		}
+		if schema.FillerColumns < 0 {
+			t.Fatalf("schema %s has a negative filler count", schema.ID)
+		}
+	}
+}
+
+func validateReverseMatrix(t *testing.T) {
+	t.Helper()
+	seenTarget := map[string]bool{}
+	seenCase := map[string]bool{}
+	for _, target := range ReverseMatrix() {
+		if target.ID == "" {
+			t.Fatal("reverse target with empty ID")
+		}
+		if seenTarget[target.ID] {
+			t.Fatalf("reverse target %q is declared twice", target.ID)
+		}
+		seenTarget[target.ID] = true
+		if target.PrimaryKeyTiDB == "" || target.PrimaryKeyTarget == "" {
+			t.Fatalf("reverse target %s has no primary key pair", target.ID)
+		}
+		if len(target.Types) == 0 {
+			t.Fatalf("reverse target %s has no types", target.ID)
+		}
+		for _, typ := range target.Types {
+			if typ.ID == "" || typ.TiDBDDL == "" || typ.TargetDDL == "" {
+				t.Fatalf("reverse target %s has an incomplete type: %+v", target.ID, typ)
+			}
+			if len(typ.Values) == 0 {
+				t.Fatalf("reverse type %s.%s has no values", target.ID, typ.ID)
+			}
+			for _, value := range typ.Values {
+				caseID := target.ID + "." + typ.ID + "." + value.ID
+				if value.ID == "" || value.Literal == "" {
+					t.Fatalf("reverse type %s.%s has an empty value", target.ID, typ.ID)
+				}
+				if seenCase[caseID] {
+					t.Fatalf("reverse case %q is declared twice", caseID)
+				}
+				seenCase[caseID] = true
+			}
+		}
+	}
+	if ReverseCaseCount() != len(seenCase) {
+		t.Fatalf("ReverseCaseCount()=%d but the catalogue holds %d cases", ReverseCaseCount(), len(seenCase))
+	}
 }

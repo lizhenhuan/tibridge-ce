@@ -52,9 +52,11 @@ Python 的 `smoke.py` 证明了「同步能跑完」：等行数、杀进程、�
 | 文件 | 作用 |
 | --- | --- |
 | `matrix_cases.go` | 类型矩阵目录：Oracle 19 类、SQL Server 23 类、PostgreSQL 18 类，每类带边界值（NULL、极值、负值、空串、中文、emoji、时区、NaN 等），共 **60 类型 / 228 用例** |
-| `matrix_cases_test.go` | 目录自检：ID 唯一、DDL 非空、每类至少一个边界值；`TIBRIDGE_E2E_MATRIX_OUT=<csv>` 时导出可执行清单 |
+| `matrix_schema.go` | **表结构矩阵**：单/复合主键、唯一键、二级索引、默认值、注释、宽表（50/200 列）、长标识符、大小写、无符号整数、以及必须被拒绝的「无主键/第二唯一键」等，共 **20 种结构** |
+| `matrix_reverse.go` | **反向矩阵（TiDB → PostgreSQL / Oracle / SQL Server）**：源列与预建目标列的成对定义 + 边界值，共 **76 用例** |
+| `matrix_cases_test.go` | 三个目录的自检：ID 唯一、DDL 非空、每类至少一个边界值；`TIBRIDGE_E2E_MATRIX_OUT=<csv>` 时导出可执行清单。合计 **324 用例** |
 
-矩阵用例的执行由各源适配器消费同一份目录：建表 → 每行一个边界值 → 同步 → 目标逐行比对。新增类型只改目录，不写新测试函数。
+矩阵用例的执行由各源/目标适配器消费同一份目录：建表 → 每行一个边界值 → 同步 → 目标逐行比对。新增类型或结构只改目录，不写新测试函数。
 
 ```bash
 go test -tags tibridge_ce ./tests/ce/e2e -run TestTypeMatrixCatalogue -v
