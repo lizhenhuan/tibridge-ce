@@ -233,7 +233,6 @@ func TestTiDBToPostgresRoute(t *testing.T) {
 	}
 }
 
-
 // loadSnapshotIntoPostgres copies the TiDB table at a fixed snapshot TSO into
 // the pre-built PostgreSQL target, before the changefeed starts at that TSO.
 func loadSnapshotIntoPostgres(ctx context.Context, tidb, pg *sql.DB, table, tso string) error {
