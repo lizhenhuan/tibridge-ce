@@ -329,9 +329,6 @@ type DialectSpec struct {
 }
 
 // syncOrdinaryDialect runs `cdc-source <source> sync` into the resolved target
-// endpoint. Unlike syncOrdinaryTable it does not assume the mysql service is
-// the sink: TiDB targets use their own published 4000 port (root has no
-// password there), so the assertion can prove the sink really is TiDB.
 // MySQL opens a MySQL-protocol client to the lab's mysql service on its
 // resolved loopback port.
 func (c *Compose) MySQL(ctx context.Context, database string) (*sql.DB, error) {

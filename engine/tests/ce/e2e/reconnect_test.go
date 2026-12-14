@@ -147,7 +147,7 @@ func TestE2ECrashRestartKeepsTargetExact(t *testing.T) {
 
 func waitRows(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration) error {
 	var last int
-	return waitUntil(ctx, timeout, func() error {
+	return waitUntilEvery(ctx, timeout, 500*time.Millisecond, func() error {
 		if err := db.QueryRowContext(ctx, query).Scan(&last); err != nil {
 			return err
 		}

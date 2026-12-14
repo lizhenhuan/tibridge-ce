@@ -227,6 +227,13 @@ func TestMSSQLToolEnablesCDCWithoutPreEnable(t *testing.T) {
 }
 
 func waitUntil(ctx context.Context, timeout time.Duration, probe func() error) error {
+	return waitUntilEvery(ctx, timeout, 2*time.Second, probe)
+}
+
+// waitUntilEvery polls probe every interval. Row counts keep their 500ms
+// cadence instead of the 2s service-readiness cadence, so a tight incremental
+// deadline is not stretched by a refactor.
+func waitUntilEvery(ctx context.Context, timeout, interval time.Duration, probe func() error) error {
 	deadline := time.Now().Add(timeout)
 	var last error
 	for time.Now().Before(deadline) {
@@ -241,7 +248,7 @@ func waitUntil(ctx context.Context, timeout time.Duration, probe func() error) e
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(interval):
 		}
 	}
 	return last
