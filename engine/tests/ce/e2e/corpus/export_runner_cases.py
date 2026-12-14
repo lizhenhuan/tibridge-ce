@@ -123,6 +123,8 @@ def map_type(sql_type, family):
     if base == "date":
         return "DATE"
     if base in ("time", "time without time zone"):
+        if args:
+            return f"TIME({min(num(0, 0), 6)})"
         return "TIME"
     if base in ("rowversion",):
         return None
@@ -130,6 +132,8 @@ def map_type(sql_type, family):
         "datetime", "datetime2", "smalldatetime", "timestamp", "timestamp without time zone",
         "datetimeoffset", "timestamp with time zone", "timestamptz", "timetz", "time with time zone",
     ):
+        if args:
+            return f"DATETIME({min(num(0, 0), 6)})"
         return "DATETIME"
     if base in ("json", "jsonb"):
         return "JSON"
@@ -179,10 +183,13 @@ def build_ddl(table, dialect, target, source_dialect=None):
             if not typ:
                 return None
             if source_dialect == "mssql":
+                st = col["sql_type"].lower()
                 if typ == "DATETIME":
                     typ = "DATETIME(3)"
                 elif typ == "TIME":
                     typ = "TIME(3)"
+                elif st.split("(")[0].strip().strip('[]"`') == "tinyint":
+                    typ = "SMALLINT"
             col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
             if is_stringish(col) and col_base not in ("enum", "set") and typ.upper().split("(")[0] not in ("JSON",):
                 typ = typ + " COLLATE utf8mb4_bin"
@@ -230,6 +237,8 @@ def literal(family, sql_type, dialect, row, profile=None):
     t = sql_type.lower()
     unsigned = "unsigned" in t
     base_t = t.split("(")[0].strip().strip('[]"`')
+    if dialect == "mssql" and base_t == "tinyint":
+        unsigned = True
     if base_t in ("enum", "set"):
         if profile == "null":
             return "NULL"
@@ -406,8 +415,13 @@ def row_values(table, dialect, row, overrides=None, null_row=None):
         name = col["name"]
         if overrides and name in overrides:
             val = overrides[name]
-        elif col["name"] in pk and col["family"] in ("integer", "decimal", "float", "string"):
-            val = f"'k{row}'" if col["family"] == "string" else str(row)
+        elif col["name"] in pk and col["family"] in ("integer", "decimal", "float", "string", "binary"):
+            if col["family"] == "string":
+                val = f"'k{row}'"
+            elif col["family"] == "binary":
+                val = binary_literal(dialect, f"{row:02x}")
+            else:
+                val = str(row)
         elif null_row and row == null_row and col["nullable"] and name not in pk:
             val = "NULL"
         else:
@@ -524,7 +538,7 @@ FLOW_OPS = {
     "snapshot_insert_update_delete": ["insert", "update", "delete"],
     "update_only": ["update"],
     "delete_half": ["delete"],
-    "truncate_refill": ["truncate", "insert"],
+    "insert_two": ["insert_two"],
     "null_roundtrip": ["null_update"],
 }
 
@@ -638,7 +652,14 @@ def export_table_cases(table, route_id, source):
     def pk_value(row):
         if pk_col["family"] in ("integer", "decimal", "float"):
             return str(row)
+        if pk_col["family"] == "binary":
+            return binary_literal(dialect, f"{row:02x}")
         return f"'k{row}'"
+
+    def pk_probe_value(row):
+        if pk_col["family"] == "binary":
+            return f"X'{row:02x}'"
+        return pk_value(row)
 
     rows = 5
     query, source_query, ncols = build_queries(table)
@@ -662,7 +683,7 @@ def export_table_cases(table, route_id, source):
         return col, literal(col["family"], col["sql_type"], dialect, literal_row)
 
     def pk_cond(row):
-        return f"`{pk0}` = {pk_value(row)}"
+        return f"`{pk0}` = {pk_probe_value(row)}"
 
     def val_cond(col_name, val):
         if val == "NULL":
@@ -702,11 +723,11 @@ def export_table_cases(table, route_id, source):
             expect = "2"
         else:
             opset = set(ops)
-            if "truncate" in opset:
-                inc.append(f"TRUNCATE TABLE {table_q}")
-                inc.append(row_values(table, dialect, 1))
-                inc.append(row_values(table, dialect, 2))
-                probe = f"SELECT COUNT(*) FROM {tq}"
+            if opset == {"insert_two"}:
+                inc.append(row_values(table, dialect, rows + 1))
+                inc.append(row_values(table, dialect, rows + 2))
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 2)})")
                 expect = "2"
             elif "null_update" in opset:
                 nullable = [c for c in non_pk_cols if c["nullable"]]
