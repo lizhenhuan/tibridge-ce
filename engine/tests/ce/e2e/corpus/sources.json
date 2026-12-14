@@ -11,35 +11,35 @@
     "tables": 71,
     "expected_unsupported": [
       {
-        "table": "DatabaseLog",
+        "table": "databaselog",
         "reason": "reserved_identifier"
       },
       {
-        "table": "Address",
+        "table": "address",
         "reason": "no_tidb_mapping:spatiallocation:[geography]"
       },
       {
-        "table": "AWBuildVersion",
+        "table": "awbuildversion",
         "reason": "invalid_identifier"
       },
       {
-        "table": "Document",
+        "table": "document",
         "reason": "no_tidb_mapping:documentnode:[hierarchyid]"
       },
       {
-        "table": "Employee",
+        "table": "employee",
         "reason": "no_tidb_mapping:organizationnode:[hierarchyid]"
       },
       {
-        "table": "ProductDocument",
+        "table": "productdocument",
         "reason": "no_tidb_mapping:documentnode:[hierarchyid]"
       },
       {
-        "table": "ProductProductPhoto",
+        "table": "productproductphoto",
         "reason": "reserved_identifier"
       },
       {
-        "table": "SalesTerritory",
+        "table": "salesterritory",
         "reason": "reserved_identifier"
       }
     ]
@@ -436,7 +436,7 @@
     "tables": 1,
     "expected_unsupported": [
       {
-        "table": "FULL_TYPES",
+        "table": "full_types",
         "reason": "no_tidb_mapping:location:SDO_GEOMETRY"
       }
     ]
@@ -727,7 +727,7 @@
     "tables": 13,
     "expected_unsupported": [
       {
-        "table": "Order",
+        "table": "order",
         "reason": "reserved_identifier"
       }
     ]

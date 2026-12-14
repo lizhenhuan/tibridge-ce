@@ -402,6 +402,18 @@ def main():
         apply_alters(text, {(t["source_id"], t["table"]): t for t in tables}, meta.get("id", path.parent.name if path.parent != DDL_DIR else path.stem))
     children = partition_children(texts)
     tables = [t for t in tables if not (t["table"].lower() in children and any(o["table"].lower() == t["table"].lower().rsplit("_p", 1)[0] for o in tables))]
+    # Fold T-SQL / Oracle identifiers to lower case so case_ids, DDL and the
+    # shared comparison query agree across the source dialect and TiDB.
+    for table in tables:
+        if table["dialect"] not in ("mssql", "oracle"):
+            continue
+        renamed = {c["name"]: c["name"].lower() for c in table["columns"]}
+        table["table"] = table["table"].lower()
+        for col in table["columns"]:
+            col["name"] = col["name"].lower()
+        table["primary_key"] = [renamed.get(p, p.lower()) for p in table["primary_key"]]
+        table["unique_keys"] = [[renamed.get(c, c.lower()) for c in k] for k in table["unique_keys"]]
+        table["indexes"] = [[renamed.get(c, c.lower()) for c in k] for k in table["indexes"]]
     out = HERE / "schemas.json"
     out.write_text(json.dumps({"tables": tables}, indent=2) + "\n")
     fams = {}

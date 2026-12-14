@@ -76,6 +76,27 @@ def main():
     matrix_ids = {row[0] for row in rows[1:]}
     if matrix_ids != seen:
         raise SystemExit("matrix.csv case_id set differs from cases.jsonl")
+    # contract exports: all-forward.json.gz (every exportable forward case) + pilot-1000
+    import gzip as _gzip
+    required = {"case_id", "source", "target", "table", "source_ddl", "target_ddl",
+                "setup_sql", "incremental_sql", "query", "columns", "expected_rows"}
+    for name, minimum in (("all-forward.json.gz", 10000), ("pilot-1000.json.gz", 1000)):
+        path = HERE / name
+        if not path.exists():
+            continue
+        payload = json.loads(_gzip.decompress(path.read_bytes()))
+        cases = payload["cases"]
+        ids = [c["case_id"] for c in cases]
+        if len(set(ids)) != len(ids):
+            raise SystemExit(f"{name}: duplicate case_id")
+        if len(cases) < minimum:
+            raise SystemExit(f"{name}: only {len(cases)} cases, expected >= {minimum}")
+        for c in cases:
+            missing = required - set(c)
+            if missing:
+                raise SystemExit(f"{name}: {c['case_id']} missing {sorted(missing)}")
+            if c["case_id"] not in seen:
+                raise SystemExit(f"{name}: {c['case_id']} not in catalogue")
     print(f"ok: {len(seen)} cases, {len(tables)} tables, kinds={kinds}")
 
 
