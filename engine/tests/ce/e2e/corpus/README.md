@@ -94,6 +94,10 @@ python3 export_runner_cases.py --out all-forward.json --all  # every eligible fo
 direction, source, target, table, column, variant, scale_rows, operations,
 runner_contract`) — 75,142 rows.
 
+`all-forward-with-crash-ddl.json.gz` is the union of the two above: **10,378**
+cases (10,354 forward + 24 crash_resume/ddl_add_column), the one-file input for
+a full run (`python3 export_runner_cases.py --out all-forward-with-crash-ddl.json --all --extra-variants --max-extra-tables 12 && gzip -9 -k -f all-forward-with-crash-ddl.json`).
+
 `run-corpus.sh` runs a subset on the compose lab (one lab for the whole batch):
 
 ```bash

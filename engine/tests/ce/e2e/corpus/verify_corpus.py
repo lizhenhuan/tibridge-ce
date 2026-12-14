@@ -80,23 +80,40 @@ def main():
     import gzip as _gzip
     required = {"case_id", "source", "target", "table", "source_ddl", "target_ddl",
                 "setup_sql", "incremental_sql", "query", "columns", "expected_rows"}
-    for name, minimum in (("all-forward.json.gz", 10000), ("pilot-1000.json.gz", 1000)):
+    def load(name):
         path = HERE / name
         if not path.exists():
-            continue
+            return None
         payload = json.loads(_gzip.decompress(path.read_bytes()))
         cases = payload["cases"]
         ids = [c["case_id"] for c in cases]
         if len(set(ids)) != len(ids):
             raise SystemExit(f"{name}: duplicate case_id")
-        if len(cases) < minimum:
-            raise SystemExit(f"{name}: only {len(cases)} cases, expected >= {minimum}")
         for c in cases:
             missing = required - set(c)
             if missing:
                 raise SystemExit(f"{name}: {c['case_id']} missing {sorted(missing)}")
+        return cases
+
+    forward = load("all-forward.json.gz")
+    if forward is not None:
+        if len(forward) < 10000:
+            raise SystemExit(f"all-forward.json.gz: only {len(forward)} cases, expected >= 10000")
+        for c in forward:
             if c["case_id"] not in seen:
-                raise SystemExit(f"{name}: {c['case_id']} not in catalogue")
+                raise SystemExit(f"all-forward.json.gz: {c['case_id']} not in catalogue")
+    pilot = load("pilot-1000.json.gz")
+    if pilot is not None and len(pilot) < 1000:
+        raise SystemExit(f"pilot-1000.json.gz: only {len(pilot)} cases, expected >= 1000")
+    extras = load("variants-crash-ddl.json.gz")
+    combined = load("all-forward-with-crash-ddl.json.gz")
+    if combined is not None and forward is not None and extras is not None:
+        expected_ids = {c["case_id"] for c in forward} | {c["case_id"] for c in extras}
+        got_ids = {c["case_id"] for c in combined}
+        if got_ids != expected_ids:
+            raise SystemExit("all-forward-with-crash-ddl.json.gz: id set != all-forward + variants-crash-ddl")
+        if len(combined) != len(forward) + len(extras):
+            raise SystemExit("all-forward-with-crash-ddl.json.gz: case count mismatch")
     print(f"ok: {len(seen)} cases, {len(tables)} tables, kinds={kinds}")
 
 
