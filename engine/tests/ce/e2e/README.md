@@ -47,6 +47,20 @@ Python 的 `smoke.py` 证明了「同步能跑完」：等行数、杀进程、�
 | `http_client.go` | Web API 客户端（登录、任务 CRUD、状态轮询） |
 | `report.go` | 报告 JSON 序列化 |
 
+### 类型矩阵（数据驱动）
+
+| 文件 | 作用 |
+| --- | --- |
+| `matrix_cases.go` | 类型矩阵目录：Oracle 19 类、SQL Server 23 类、PostgreSQL 18 类，每类带边界值（NULL、极值、负值、空串、中文、emoji、时区、NaN 等），共 **60 类型 / 228 用例** |
+| `matrix_cases_test.go` | 目录自检：ID 唯一、DDL 非空、每类至少一个边界值；`TIBRIDGE_E2E_MATRIX_OUT=<csv>` 时导出可执行清单 |
+
+矩阵用例的执行由各源适配器消费同一份目录：建表 → 每行一个边界值 → 同步 → 目标逐行比对。新增类型只改目录，不写新测试函数。
+
+```bash
+go test -tags tibridge_ce ./tests/ce/e2e -run TestTypeMatrixCatalogue -v
+TIBRIDGE_E2E_MATRIX_OUT=matrix_cases.csv go test -tags tibridge_ce ./tests/ce/e2e -run TestTypeMatrixCatalogue
+```
+
 ## 运行
 
 ```bash
