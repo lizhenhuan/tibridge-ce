@@ -88,15 +88,95 @@ func (c *Compose) redact(message string) string {
 	return strings.ReplaceAll(message, c.password, "[redacted]")
 }
 
-// Up starts the named services with the given profiles and waits for health.
+// Up starts the named services with the given profiles, then waits for each
+// one to answer a protocol-level probe. It deliberately does not use
+// `docker compose --wait`: podman-compose has no --wait, and --wait only
+// confirms a container is running, not that the database accepts queries.
 func (c *Compose) Up(ctx context.Context, profiles []string, services ...string) error {
-	args := []string{"up", "-d", "--wait"}
+	args := []string{"up", "-d"}
 	for _, profile := range profiles {
 		args = append(args, "--profile", profile)
 	}
 	args = append(args, services...)
-	_, err := c.Run(ctx, args...)
-	return err
+	if _, err := c.Run(ctx, args...); err != nil {
+		return err
+	}
+	// Wait for the MySQL-compatible client proxy first when present, because
+	// the TiDB probe reaches TiDB through the mysql service.
+	ordered := make([]string, 0, len(services))
+	for _, svc := range services {
+		if svc == "mysql" {
+			ordered = append(ordered, svc)
+		}
+	}
+	for _, svc := range services {
+		if svc != "mysql" {
+			ordered = append(ordered, svc)
+		}
+	}
+	for _, svc := range ordered {
+		if err := c.waitReady(ctx, svc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waitReady blocks until one compose service answers a protocol-level probe.
+func (c *Compose) waitReady(ctx context.Context, service string) error {
+	timeout := 5 * time.Minute
+	switch service {
+	case "oracle", "mssql":
+		// First start initialises the instance; allow more time.
+		timeout = 10 * time.Minute
+	}
+	deadline := time.Now().Add(timeout)
+	var last error
+	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.probeReady(ctx, service); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return fmt.Errorf("service %s not ready after %s: %v", service, timeout, last)
+}
+
+// probeReady runs one protocol-level readiness check for a lab service.
+func (c *Compose) probeReady(ctx context.Context, service string) error {
+	switch service {
+	case "mysql":
+		_, err := c.Run(ctx, "exec", "-T", "mysql", "sh", "-c",
+			`MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin -h127.0.0.1 -P3306 -uroot ping --silent`)
+		return err
+	case "pg":
+		_, err := c.Run(ctx, "exec", "-T", "pg", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres")
+		return err
+	case "mssql":
+		_, err := c.Run(ctx, "exec", "-T", "mssql", "sh", "-c",
+			`SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q "SELECT 1"`)
+		return err
+	case "oracle":
+		_, err := c.Run(ctx, "exec", "-T", "oracle", "healthcheck.sh")
+		return err
+	case "tidb":
+		// TiDB speaks the MySQL protocol; use the mysql client container.
+		if err := c.probeReady(ctx, "mysql"); err != nil {
+			return err
+		}
+		_, err := c.Run(ctx, "exec", "-T", "mysql", "mysql", "-htidb", "-P4000", "-uroot", "-NB", "-e", "SELECT 1")
+		return err
+	default:
+		return nil
+	}
 }
 
 // Down removes the project, including every profile it ever started.
@@ -214,8 +294,14 @@ func syncOrdinaryTable(ctx context.Context, lab *Compose, spec OrdinaryTableSpec
 // MySQLPort opens a MySQL-protocol client on an explicit loopback port. TiDB
 // speaks the MySQL protocol, so the TiDB-source route reuses it.
 func (c *Compose) MySQLPort(ctx context.Context, port, database string) (*sql.DB, error) {
+	return c.MySQLPortAs(ctx, port, database, c.password)
+}
+
+// MySQLPortAs is MySQLPort with an explicit password. TiDB's lab root account
+// has no password, MySQL's does; the password therefore follows the target.
+func (c *Compose) MySQLPortAs(ctx context.Context, port, database, password string) (*sql.DB, error) {
 	c.t.Helper()
-	dsn := fmt.Sprintf("root:%s@tcp(127.0.0.1:%s)/%s?parseTime=false&multiStatements=true", c.password, port, database)
+	dsn := fmt.Sprintf("root:%s@tcp(127.0.0.1:%s)/%s?parseTime=false&multiStatements=true", password, port, database)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
@@ -228,6 +314,81 @@ func (c *Compose) MySQLPort(ctx context.Context, port, database string) (*sql.DB
 		return nil, fmt.Errorf("ping 127.0.0.1:%s: %w", port, err)
 	}
 	return db, nil
+}
+
+// DialectSpec describes one ordinary-table sync with a real target endpoint.
+type DialectSpec struct {
+	Source         string
+	SourcePort     string
+	Target         string
+	TargetPort     string
+	TargetPassword string
+	SourceTable    string
+	TargetTable    string
+	Applier        string
+}
+
+// syncOrdinaryDialect runs `cdc-source <source> sync` into the resolved target
+// endpoint. Unlike syncOrdinaryTable it does not assume the mysql service is
+// the sink: TiDB targets use their own published 4000 port (root has no
+// password there), so the assertion can prove the sink really is TiDB.
+func syncOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (RunReport, error) {
+	lab.t.Helper()
+	if spec.Source != "mysql" {
+		return RunReport{}, fmt.Errorf("syncOrdinaryDialect: source %q not wired yet", spec.Source)
+	}
+	passwordFile := filepath.Join(lab.results, "password")
+	if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
+		return RunReport{}, err
+	}
+	mapping := filepath.Join(lab.results, "mapping-"+spec.Applier+".json")
+	body, err := json.Marshal(map[string]any{
+		"tables": []map[string]string{{
+			"source":        spec.SourceTable,
+			"target_schema": trimSchema(spec.TargetTable),
+			"target_table":  trimTable(spec.TargetTable),
+		}},
+	})
+	if err != nil {
+		return RunReport{}, err
+	}
+	if err := os.WriteFile(mapping, body, 0o600); err != nil {
+		return RunReport{}, err
+	}
+	binary := os.Getenv(envBinary)
+	if binary == "" {
+		return RunReport{}, fmt.Errorf("%s must point at the cdc-source binary", envBinary)
+	}
+	logPath := filepath.Join(lab.results, "sync-"+spec.Applier+".log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		return RunReport{}, err
+	}
+	defer logFile.Close()
+	sinkURI := fmt.Sprintf("mysql://root:%s@127.0.0.1:%s/?time-zone=UTC", spec.TargetPassword, spec.TargetPort)
+	command := exec.CommandContext(ctx, binary, "mysql", "sync",
+		"--mysql-address", "127.0.0.1:"+spec.SourcePort,
+		"--mysql-user", "root",
+		"--mysql-password-file", passwordFile,
+		"--mysql-consistent-snapshot",
+		"--mapping", mapping,
+		"--applier-name", spec.Applier,
+		"--source-id", "mysql:"+spec.Applier,
+		"--checkpoint-schema", trimSchema(spec.TargetTable),
+		"--checkpoint-interval", "500ms",
+	)
+	command.Env = append(os.Environ(), "MYSQL_APPLIER_SINK_URI="+sinkURI)
+	command.Stdout = logFile
+	command.Stderr = logFile
+	report := RunReport{Log: logPath, Checks: []string{"ordinary-table snapshot into " + spec.Target}}
+	if err := command.Run(); err != nil {
+		var exit *exec.ExitError
+		if asExitError(err, &exit) {
+			report.ExitCode = exit.ExitCode()
+		}
+		return report, fmt.Errorf("cdc-source mysql sync exited: %w (log %s)", err, logPath)
+	}
+	return report, nil
 }
 
 // MySQL opens a MySQL-protocol client to the lab's mysql service on its
@@ -425,4 +586,99 @@ func (p *applierProcess) Stop() error {
 		_ = p.command.Process.Kill()
 		return <-done
 	}
+}
+
+// scalarSQL reads one value; it is used to prove the target really is TiDB.
+func scalarSQL(ctx context.Context, db *sql.DB, query string) (string, error) {
+	var value sql.NullString
+	if err := db.QueryRowContext(ctx, query).Scan(&value); err != nil {
+		return "", err
+	}
+	return value.String, nil
+}
+
+// SyncHandle is a running ordinary-table sync. The engine keeps running after
+// the snapshot to stream changes, so the caller starts it, polls the target,
+// applies DML, then calls Stop.
+type SyncHandle struct {
+	cmd    *exec.Cmd
+	file   *os.File
+	done   chan error
+	Log    string
+	Checks []string
+}
+
+// Stop kills the applier and waits for it to exit.
+func (h *SyncHandle) Stop() {
+	if h.cmd != nil && h.cmd.Process != nil {
+		_ = h.cmd.Process.Kill()
+	}
+	if h.done != nil {
+		select {
+		case <-h.done:
+		case <-time.After(20 * time.Second):
+		}
+	}
+	if h.file != nil {
+		_ = h.file.Close()
+	}
+}
+
+// startOrdinaryDialect starts `cdc-source mysql sync` and returns a handle so
+// the caller can observe the target, apply changes, then stop the applier.
+func startOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (*SyncHandle, error) {
+	lab.t.Helper()
+	if spec.Source != "mysql" {
+		return nil, fmt.Errorf("startOrdinaryDialect: source %q not wired yet", spec.Source)
+	}
+	passwordFile := filepath.Join(lab.results, "password")
+	if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
+		return nil, err
+	}
+	mapping := filepath.Join(lab.results, "mapping-"+spec.Applier+".json")
+	body, err := json.Marshal(map[string]any{
+		"tables": []map[string]string{{
+			"source":        spec.SourceTable,
+			"target_schema": trimSchema(spec.TargetTable),
+			"target_table":  trimTable(spec.TargetTable),
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(mapping, body, 0o600); err != nil {
+		return nil, err
+	}
+	binary := os.Getenv(envBinary)
+	if binary == "" {
+		return nil, fmt.Errorf("%s must point at the cdc-source binary", envBinary)
+	}
+	logPath := filepath.Join(lab.results, "sync-"+spec.Applier+".log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		return nil, err
+	}
+	sinkURI := fmt.Sprintf("mysql://root:%s@127.0.0.1:%s/?time-zone=UTC", spec.TargetPassword, spec.TargetPort)
+	command := exec.CommandContext(ctx, binary, "mysql", "sync",
+		"--mysql-address", "127.0.0.1:"+spec.SourcePort,
+		"--mysql-user", "root",
+		"--mysql-password-file", passwordFile,
+		"--mysql-consistent-snapshot",
+		"--mapping", mapping,
+		"--applier-name", spec.Applier,
+		"--source-id", "mysql:"+spec.Applier,
+		"--checkpoint-schema", trimSchema(spec.TargetTable),
+		"--checkpoint-interval", "500ms",
+	)
+	command.Env = append(os.Environ(), "MYSQL_APPLIER_SINK_URI="+sinkURI)
+	command.Stdout = logFile
+	command.Stderr = logFile
+	if err := command.Start(); err != nil {
+		_ = logFile.Close()
+		return nil, fmt.Errorf("start cdc-source mysql sync: %w", err)
+	}
+	handle := &SyncHandle{cmd: command, file: logFile, done: make(chan error, 1), Log: logPath,
+		Checks: []string{"ordinary-table snapshot into " + spec.Target}}
+	go func() { handle.done <- command.Wait() }()
+	return handle, nil
 }

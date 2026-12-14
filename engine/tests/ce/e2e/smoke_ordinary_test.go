@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -75,6 +76,13 @@ func TestSmokeOrdinaryTableRoutes(t *testing.T) {
 
 func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeCase) {
 	t.Helper()
+	// The dialect fixtures for pg/oracle/mssql are not wired yet. Skip them
+	// explicitly instead of silently writing to the mysql service, which is
+	// the false-green the README used to describe.
+	if route.source != "mysql" {
+		t.Skipf("route %s needs a %s dialect fixture; only the mysql source is wired today", route.name, route.source)
+	}
+
 	profiles := []string{}
 	if route.profile != "" {
 		profiles = append(profiles, route.profile)
@@ -91,28 +99,26 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	if err != nil {
 		t.Fatalf("resolve target port: %v", err)
 	}
-	if err := WaitTCP(ctx, "127.0.0.1:"+sourcePort, 5*time.Minute); err != nil {
-		t.Fatalf("source did not accept connections: %v", err)
-	}
-	if err := WaitTCP(ctx, "127.0.0.1:"+targetPort, 5*time.Minute); err != nil {
-		t.Fatalf("target did not accept connections: %v", err)
-	}
 
-	// The target is always MySQL-compatible; the source dialect decides how the
-	// fixture is created and which client issues the statements.
-	target, err := lab.MySQL(ctx, "")
+	// TiDB's lab root account has no password; MySQL's does.
+	targetPassword := lab.password
+	if route.target == "tidb" {
+		targetPassword = ""
+	}
+	target, err := lab.MySQLPortAs(ctx, targetPort, "", targetPassword)
 	if err != nil {
 		t.Fatalf("connect target: %v", err)
 	}
 	defer target.Close()
-	source, err := lab.MySQLPort(ctx, sourcePort, "")
+
+	schema := uniqueName("smoke_" + strings.ReplaceAll(route.name, "-", "_"))
+	orders := quoteIdent(schema) + ".orders"
+
+	source, err := lab.MySQLPortAs(ctx, sourcePort, "", lab.password)
 	if err != nil {
 		t.Fatalf("connect source: %v", err)
 	}
 	defer source.Close()
-
-	schema := uniqueName("smoke_" + route.name)
-	orders := quoteIdent(schema) + ".orders"
 	if _, err := source.ExecContext(ctx, "CREATE DATABASE "+quoteIdent(schema)); err != nil {
 		t.Fatalf("create source database: %v", err)
 	}
@@ -122,22 +128,39 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	if err := seedBaseline(ctx, source, orders, 1024); err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
+
+	// Create the target on the real endpoint. When target is TiDB this is the
+	// published 4000 port, not the mysql service.
 	if _, err := target.ExecContext(ctx, "CREATE DATABASE "+quoteIdent(schema)); err != nil {
 		t.Fatalf("create target database: %v", err)
 	}
 	if _, err := target.ExecContext(ctx, "CREATE TABLE "+orders+"(id INT PRIMARY KEY, note VARCHAR(32))"); err != nil {
 		t.Fatalf("create target table: %v", err)
 	}
+	targetVersion, err := scalarSQL(ctx, target, "SELECT VERSION()")
+	if err != nil {
+		t.Fatalf("read target version: %v", err)
+	}
+	if route.target == "tidb" && !strings.Contains(targetVersion, "TiDB") {
+		t.Fatalf("target for %s is %q, want TiDB", route.name, targetVersion)
+	}
 
-	// Full copy.
-	run, err := syncOrdinaryTable(ctx, lab, OrdinaryTableSpec{
-		SourceTable: schema + ".orders",
-		TargetTable: schema + ".orders",
-		Applier:     "smoke",
+	// Start the applier; it keeps running after the snapshot to stream DML, so
+	// observations and DML happen while it runs, then it is stopped.
+	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
+		Source:         route.source,
+		SourcePort:     sourcePort,
+		Target:         route.target,
+		TargetPort:     targetPort,
+		TargetPassword: targetPassword,
+		SourceTable:    schema + ".orders",
+		TargetTable:    schema + ".orders",
+		Applier:        "smoke",
 	})
 	if err != nil {
-		t.Fatalf("full copy: %v", err)
+		t.Fatalf("start applier: %v", err)
 	}
+	defer handle.Stop()
 	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders, 1024, 10*time.Minute); err != nil {
 		t.Fatalf("full copy did not land: %v", err)
 	}
@@ -152,12 +175,18 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	if _, err := source.ExecContext(ctx, "INSERT INTO "+orders+" VALUES (2000, NULL)"); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders, 1024, 2*time.Minute); err != nil {
-		t.Fatalf("incremental DML did not converge: %v", err)
+	// Count alone stays 1024 across UPDATE+DELETE+INSERT; wait for the actual
+	// change to reach the target before comparing rows.
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=1 AND note='updated'", 1, 2*time.Minute); err != nil {
+		t.Fatalf("update did not reach the target: %v", err)
+	}
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=2", 0, 2*time.Minute); err != nil {
+		t.Fatalf("delete did not reach the target: %v", err)
+	}
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=2000", 1, 2*time.Minute); err != nil {
+		t.Fatalf("insert did not reach the target: %v", err)
 	}
 
-	// The assertion the Python script never made: the target reproduces the
-	// source row for row, including the NULL and the updated value.
 	query := "SELECT id, note FROM " + orders + " ORDER BY id"
 	summary, err := AssertConsistent("post-dml",
 		mustSnapshot(t, ctx, source, query, 2),
@@ -170,7 +199,7 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 		t.Fatalf("summary = %+v, want 1024 rows", summary)
 	}
 	if err := lab.WriteReport("smoke-"+route.name, map[string]any{
-		"route": route.name, "summary": summary, "run": run,
+		"route": route.name, "source_version": "", "target_version": targetVersion, "summary": summary, "run": map[string]any{"log": handle.Log, "checks": handle.Checks},
 	}); err != nil {
 		t.Fatalf("write report: %v", err)
 	}
