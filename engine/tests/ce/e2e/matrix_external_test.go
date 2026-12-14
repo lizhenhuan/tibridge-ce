@@ -5,10 +5,12 @@ package e2e
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +174,16 @@ func TestExternalMatrixCases(t *testing.T) {
 	defer target.Close()
 
 	var passed, failed, skipped int
+	type caseResult struct {
+		CaseID     string `json:"case_id"`
+		Source     string `json:"source"`
+		Target     string `json:"target"`
+		Table      string `json:"table"`
+		Result     string `json:"result"`
+		DurationMS int64  `json:"duration_ms"`
+		Error      string `json:"error,omitempty"`
+	}
+	results := make([]caseResult, 0, len(list.Cases))
 	for index := range list.Cases {
 		c := list.Cases[index]
 		t.Run(c.CaseID, func(t *testing.T) {
@@ -185,6 +197,8 @@ func TestExternalMatrixCases(t *testing.T) {
 			}
 			started := time.Now()
 			err := runExternalCase(ctx, project, target, c, ports, ora)
+			entry := caseResult{CaseID: c.CaseID, Source: c.Source, Target: c.Target, Table: c.Table,
+				DurationMS: time.Since(started).Milliseconds()}
 			report := map[string]any{
 				"case_id":         c.CaseID,
 				"source":          c.Source,
@@ -192,22 +206,43 @@ func TestExternalMatrixCases(t *testing.T) {
 				"table":           c.Table,
 				"expected_rows":   c.ExpectedRows,
 				"kill_after_rows": c.KillAfterRows,
-				"duration_ms":     time.Since(started).Milliseconds(),
+				"duration_ms":     entry.DurationMS,
 			}
 			if err != nil {
 				failed++
+				entry.Result = "fail"
+				entry.Error = err.Error()
 				report["result"] = "fail"
 				report["error"] = err.Error()
 				t.Errorf("%s: %v", c.CaseID, err)
 			} else {
 				passed++
+				entry.Result = "pass"
 				report["result"] = "pass"
 			}
+			results = append(results, entry)
 			raw, _ := json.MarshalIndent(report, "", "  ")
 			_ = os.WriteFile(filepath.Join(project.results, safeName(c.CaseID)+".json"), raw, 0o600)
 		})
 	}
 	t.Logf("external matrix: %d passed, %d failed, %d skipped", passed, failed, skipped)
+	// One aggregate file lets a 10k batch be triaged without reading 10k
+	// result.json files; csv is what a spreadsheet or review queue consumes.
+	summary, _ := json.MarshalIndent(map[string]any{
+		"total": len(results), "passed": passed, "failed": failed, "skipped": skipped,
+		"cases": results,
+	}, "", "  ")
+	_ = os.WriteFile(filepath.Join(project.results, "summary.json"), summary, 0o600)
+	if file, err := os.Create(filepath.Join(project.results, "summary.csv")); err == nil {
+		writer := csv.NewWriter(file)
+		_ = writer.Write([]string{"case_id", "source", "target", "table", "result", "duration_ms", "error"})
+		for _, entry := range results {
+			_ = writer.Write([]string{entry.CaseID, entry.Source, entry.Target, entry.Table,
+				entry.Result, strconv.FormatInt(entry.DurationMS, 10), entry.Error})
+		}
+		writer.Flush()
+		_ = file.Close()
+	}
 }
 
 func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c externalMatrixCase,
