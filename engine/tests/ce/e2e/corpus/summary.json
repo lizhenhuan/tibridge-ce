@@ -1,0 +1,45 @@
+{
+  "tables": 127,
+  "columns": 766,
+  "routes": [
+    "mysql2tidb",
+    "pg2tidb",
+    "mssql2tidb",
+    "oracle2tidb",
+    "tidb2pg",
+    "tidb2mssql",
+    "tidb2oracle"
+  ],
+  "total_cases": 21720,
+  "by_kind": {
+    "schema": 508,
+    "value": 16132,
+    "flow": 5080
+  },
+  "by_route": {
+    "mssql2tidb": 1100,
+    "mysql2tidb": 2197,
+    "oracle2tidb": 445,
+    "pg2tidb": 1688,
+    "tidb2mssql": 5430,
+    "tidb2oracle": 5430,
+    "tidb2pg": 5430
+  },
+  "by_priority": {
+    "P0": 2540,
+    "P1": 16132,
+    "P2": 3048
+  },
+  "sources": [
+    "chinook_mssql",
+    "chinook_mysql",
+    "chinook_oracle",
+    "chinook_pg",
+    "employees_mysql",
+    "northwind_mssql",
+    "pagila_pg",
+    "sakila_mysql",
+    "sakila_pg",
+    "wordpress_mysql"
+  ]
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "pagila_pg",
+    "file": "pagila_pg.sql",
+    "dialect": "postgres",
+    "url": "https://cdn.jsdelivr.net/gh/devrimgunduz/pagila@master/pagila-schema.sql",
+    "project": "pagila (PostgreSQL sample DVD rental database)",
+    "license": "BSD-3-Clause (pagila project)",
+    "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536",
+    "bytes": 89841
+  },
+  {
+    "id": "sakila_mysql",
+    "file": "sakila_mysql.sql",
+    "dialect": "mysql",
+    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/mysql-sakila-db/mysql-sakila-schema.sql",
+    "project": "sakila (MySQL sample database, jOOQ mirror)",
+    "license": "BSD-3-Clause (Oracle sakila sample database)",
+    "sha256": "f2c41c3bf6d6c239941b4f98fb37afad21f6be12b82bf586202529a793ccc2ee",
+    "bytes": 23088
+  },
+  {
+    "id": "sakila_pg",
+    "file": "sakila_pg.sql",
+    "dialect": "postgres",
+    "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/postgres-sakila-db/postgres-sakila-schema.sql",
+    "project": "sakila for PostgreSQL, jOOQ mirror",
+    "license": "BSD-3-Clause (Oracle sakila sample database)",
+    "sha256": "eaa8cfc2fd358e70617d31ed3638196982944749929f02e90b980457855bfa48",
+    "bytes": 50732
+  },
+  {
+    "id": "chinook_mysql",
+    "file": "chinook_mysql.sql",
+    "dialect": "mysql",
+    "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_MySql.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "68768623bac1fe6f92c317235735c706a54a28cc76ab175c194e99f994dadbd6",
+    "bytes": 600574
+  },
+  {
+    "id": "chinook_pg",
+    "file": "chinook_pg.sql",
+    "dialect": "postgres",
+    "url": "https://cdn.jsdelivr.net/gh/lerocha/chinook-database@master/ChinookDatabase/DataSources/Chinook_PostgreSql.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "e3fde5c1a5b51a2a91429a702c9ca6e69ba56e6c7f5e112724d70c3d03db695e",
+    "bytes": 600200
+  },
+  {
+    "id": "chinook_mssql",
+    "file": "chinook_mssql.sql",
+    "dialect": "mssql",
+    "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_SqlServer.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "5ea75c9e925ead917d3fabea6ed3cc8c1ff1d036b61e915c94631aafa2b0802b",
+    "bytes": 601344
+  },
+  {
+    "id": "chinook_oracle",
+    "file": "chinook_oracle.sql",
+    "dialect": "oracle",
+    "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_Oracle.sql",
+    "project": "Chinook sample database",
+    "license": "MIT",
+    "sha256": "9f09481f725af60a98f57ecd526b97c56b65b0056729e96f35e2ab711ea248f7",
+    "bytes": 613709
+  },
+  {
+    "id": "employees_mysql",
+    "file": "employees_mysql.sql",
+    "dialect": "mysql",
+    "url": "https://raw.githubusercontent.com/datacharmer/test_db/master/employees.sql",
+    "project": "MySQL employees sample database (test_db)",
+    "license": "CC-BY-SA-3.0",
+    "sha256": "cfe3f89f7b21326c516ba65d253e35e795877e9bb60c388520d915f348403a9a",
+    "bytes": 4193
+  },
+  {
+    "id": "northwind_mssql",
+    "file": "northwind_mssql.sql",
+    "dialect": "mssql",
+    "url": "https://cdn.jsdelivr.net/gh/microsoft/sql-server-samples@master/samples/databases/northwind-pubs/instnwnd.sql",
+    "project": "Northwind sample database (Microsoft sql-server-samples)",
+    "license": "MIT",
+    "sha256": "3cc62b3fca6d244a47dbde698b809331e4f85988a0685b2b370717d431e94871",
+    "bytes": 1049720
+  },
+  {
+    "id": "wordpress_mysql",
+    "file": "wordpress_schema.php",
+    "dialect": "mysql",
+    "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
+    "project": "WordPress core schema (wp-admin/includes/schema.php)",
+    "license": "GPL-2.0-or-later",
+    "sha256": "777dada6fcb9e2b6e17c9084216e6e7349a1aa3cf14875b313407d975f68f907",
+    "bytes": 45638
+  }
+]
