@@ -30,9 +30,11 @@ Python 的 `smoke.py` 证明了「同步能跑完」：等行数、杀进程、�
 
 ### 冒烟（需要 lab，按路由参数化）
 
+> **当前实现状态（重要）**：以下路由表是**目标覆盖**，不是已接线状态。当前 Go 实现只把 `SyncOrdinaryTable` 接到了 `cdc-source mysql sync` 与 MySQL 协议 sink；`mysql-tidb`/`pg-tidb`/`oracle-tidb`/`mssql-tidb` 的**源方言与真实 TiDB 4000 sink 尚未接线**（实际仍写 MySQL 服务）。`Compose.Up` 依赖 `docker compose --wait`，podman-compose 不支持，需要协议级就绪等待。这两项基础设施修复中，完成前不要把本表当作已验证覆盖。
+
 | 文件 | 移植自 | 覆盖 |
 | --- | --- | --- |
-| `smoke_ordinary_test.go` | `ordinary-tables/smoke.py` | 5 条路由（MySQL→TiDB、PG→MySQL、PG→TiDB、Oracle→TiDB、SQL Server→TiDB）：1024 行基线 + DML + 逐行一致 |
+| `smoke_ordinary_test.go` | `ordinary-tables/smoke.py` | 目标：5 条路由（MySQL→TiDB、PG→MySQL、PG→TiDB、Oracle→TiDB、SQL Server→TiDB）：1024 行基线 + DML + 逐行一致（**当前仅 MySQL→MySQL 可用**） |
 | `smoke_tidb_source_test.go` | `tidb-source/smoke.py` | TiDB 作源 → MySQL sink：全量 + 增量 + 逐行一致 |
 | `smoke_tls_disconnect_test.go` | `ordinary-tables/pg_mysql_network_tls.py` | 目标断连：断连期间检查点/目标行不得移动，恢复后**同一进程**追平 |
 | `smoke_web_test.go` | `web/tests/ce/mysql_tidb_smoke.py` | Web 全生命周期：建任务、全量、增量、暂停/恢复、漂移检测、修复、复验 |
