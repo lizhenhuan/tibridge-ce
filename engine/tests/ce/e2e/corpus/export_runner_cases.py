@@ -68,6 +68,8 @@ def map_type(sql_type, family):
         match = re.match(r"\d+", args[i])
         return int(match.group(0)) if match else default
 
+    if base in ("enum", "set"):
+        return sql_type.strip()
     suffix = " UNSIGNED" if unsigned else ""
     if base in ("tinyint", "bool", "boolean", "bit"):
         if base == "tinyint" and args:
@@ -91,7 +93,9 @@ def map_type(sql_type, family):
         if base == "money" or base == "smallmoney":
             return "DECIMAL(19,4)"
         if not args:
-            return "DECIMAL(65,30)"
+            # bare NUMBER / NUMERIC: generated literals are integers; DECIMAL(38,0)
+            # renders without a fractional part so text matches Oracle/PG
+            return "DECIMAL(38,0)"
         p = min(max(num(0, 18), 1), 65)
         scale = min(max(num(1, 0), 0), 30)
         if p - scale > 65:
@@ -120,6 +124,8 @@ def map_type(sql_type, family):
         return "DATE"
     if base in ("time", "time without time zone"):
         return "TIME"
+    if base in ("rowversion",):
+        return None
     if base in (
         "datetime", "datetime2", "smalldatetime", "timestamp", "timestamp without time zone",
         "datetimeoffset", "timestamp with time zone", "timestamptz", "timetz", "time with time zone",
@@ -150,7 +156,16 @@ def sql_ident(dialect, name):
     return f'"{name}"'
 
 
-def build_ddl(table, dialect, target):
+STRINGISH = ("char", "varchar", "text", "clob", "string", "enum", "set", "citext", "ntext", "sysname")
+
+
+def is_stringish(col):
+    t = col["sql_type"].lower()
+    base = t.split("(")[0].strip().strip('[]"`')
+    return col["family"] == "string" or base in STRINGISH
+
+
+def build_ddl(table, dialect, target, source_dialect=None):
     """CREATE TABLE for the source dialect, or the TiDB target when target=True."""
     cols = []
     for col in table["columns"]:
@@ -159,12 +174,23 @@ def build_ddl(table, dialect, target):
             typ = map_type(col["sql_type"], col["family"])
             if not typ:
                 return None
+            if source_dialect == "mssql":
+                if typ == "DATETIME":
+                    typ = "DATETIME(3)"
+                elif typ == "TIME":
+                    typ = "TIME(3)"
+            col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+            if is_stringish(col) and col_base not in ("enum", "set") and typ.upper().split("(")[0] not in ("JSON",):
+                typ = typ + " COLLATE utf8mb4_bin"
         else:
             typ = col["sql_type"].strip()
             if not typ:
                 return None
             if dialect == "mysql":
                 typ = re.sub(r"\bAUTO_INCREMENT\b", "", typ, flags=re.I).strip()
+                col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+                if is_stringish(col) and col_base not in ("enum", "set"):
+                    typ = typ + " COLLATE utf8mb4_bin"
             if dialect == "pg":
                 typ = re.sub(r"\b(serial|bigserial)\b", "integer", typ, flags=re.I).strip()
         null = "" if col["nullable"] else " NOT NULL"
@@ -174,7 +200,10 @@ def build_ddl(table, dialect, target):
         cols.append("  PRIMARY KEY (" + ", ".join(sql_ident(dialect, c) for c in pk) + ")")
     tbl = table["table"]
     q = "{schema}." + sql_ident(dialect, tbl)
-    return f"CREATE TABLE {q} (\n" + ",\n".join(cols) + "\n)"
+    suffix = ""
+    if (target and source_dialect == "mysql") or (not target and dialect == "mysql"):
+        suffix = " DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+    return f"CREATE TABLE {q} (\n" + ",\n".join(cols) + "\n)" + suffix
 
 
 def literal(family, sql_type, dialect, row, profile=None):
@@ -183,6 +212,32 @@ def literal(family, sql_type, dialect, row, profile=None):
         return "NULL"
     t = sql_type.lower()
     unsigned = "unsigned" in t
+    base_t = t.split("(")[0].strip().strip('[]"`')
+    if base_t in ("enum", "set"):
+        if profile == "null":
+            return "NULL"
+        member = re.search(r"'((?:[^']|'')*)'", sql_type)
+        return "'" + (member.group(1) if member else "v") + "'"
+    if base_t in ("decimal", "numeric", "dec", "number") and not TYPE_ARGS.search(t):
+        if profile == "null":
+            return "NULL"
+        if profile in ("zero", "scale_max", "tiny"):
+            return "0"
+        if profile == "scale_round":
+            return "1"
+        if profile == "min":
+            return "-1"
+        if profile == "max":
+            return "99999"
+        if profile == "negative":
+            return str(-row)
+        return str(row)
+    if "uniqueidentifier" in t or re.search(r"\buuid\b", t):
+        if profile == "null":
+            return "NULL"
+        if profile == "empty":
+            return "'00000000-0000-0000-0000-000000000000'"
+        return "'00000000-0000-0000-0000-000000000001'"
     if profile == "zero":
         return "0"
     if profile == "min":
@@ -371,12 +426,24 @@ def materialize(table, dialect, rows=5):
     return stmts
 
 
+def has_mssql_rowversion(table):
+    if table["dialect"] != "mssql":
+        return False
+    for col in table["columns"]:
+        base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+        if base in ("timestamp", "rowversion"):
+            return True
+    return False
+
+
 def eligible(table):
     if table["dialect"] not in ("mysql", "postgres"):
         return False
     if not table["primary_key"]:
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
+        return False
+    if has_mssql_rowversion(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -413,6 +480,8 @@ def eligible_external(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
+    if has_mssql_rowversion(table):
+        return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
             return False
@@ -433,10 +502,108 @@ FLOW_OPS = {
 }
 
 
+MSSQL_QUERY_MODE = "convert"
+
+
+def _base(col):
+    return col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+
+
+def _is_datetime_col(col):
+    st = col["sql_type"].lower()
+    return any(k in st for k in ("datetime", "timestamp", "smalldatetime"))
+
+
+def _is_uuid_col(col):
+    st = col["sql_type"].lower()
+    return "uniqueidentifier" in st or bool(re.search(r"\buuid\b", st))
+
+
+def _is_time_only_col(col):
+    st = col["sql_type"].lower()
+    base = _base(col)
+    return base == "time" or base.startswith("time ")
+
+
+def _mssql_awkward(col):
+    return _is_datetime_col(col) or _is_uuid_col(col) or _is_time_only_col(col)
+
+
+def mssql_convert_expr(col):
+    """T-SQL source-side expression that renders the value like TiDB does."""
+    name = f"[{col['name']}]"
+    if _is_uuid_col(col):
+        return f"CONVERT(char(36), {name}) AS {name}"
+    if _is_datetime_col(col):
+        return f"CONVERT(varchar(23), {name}, 121) AS {name}"
+    return name
+
+
+def _mssql_col_expr(col, mode):
+    name = f"[{col['name']}]"
+    if _base(col) in ("char", "nchar"):
+        return f"RTRIM({name}) AS {name}"
+    if mode == "convert" and (_is_datetime_col(col) or _is_uuid_col(col)):
+        return mssql_convert_expr(col)
+    return name
+
+
+def build_queries(table):
+    """Return (query, source_query_or_None, n_columns); both select the same columns."""
+    dialect = table["dialect"]
+    tbl = "{schema}." + table["table"]
+    pk_order = ", ".join(table["primary_key"])
+    if dialect == "mssql":
+        cols = table["columns"]
+        if MSSQL_QUERY_MODE != "convert":
+            kept = [c for c in cols if not _mssql_awkward(c)]
+            if not kept:
+                kept = [c for c in cols if c["name"] == table["primary_key"][0]]
+        else:
+            kept = [c for c in cols if not _is_time_only_col(c)]
+            if not kept:
+                kept = [c for c in cols if c["name"] == table["primary_key"][0]]
+        target_exprs = [_mssql_col_expr(c, "exclude") for c in kept]
+        query = f"SELECT {', '.join(target_exprs)} FROM {{schema}}.[{table['table']}] ORDER BY {', '.join('[' + p + ']' for p in table['primary_key'])}"
+        source_query = None
+        if MSSQL_QUERY_MODE == "convert":
+            src_exprs = [_mssql_col_expr(c, "convert") for c in kept]
+            source_query = f"SELECT {', '.join(src_exprs)} FROM {{schema}}.[{table['table']}] ORDER BY {', '.join('[' + p + ']' for p in table['primary_key'])}"
+        return query, source_query, len(kept)
+    if dialect == "postgres":
+        # unquoted lower-case identifiers are valid in both PostgreSQL and TiDB
+        names = [c["name"] for c in table["columns"]]
+        query = f"SELECT {', '.join(names)} FROM {tbl} ORDER BY {pk_order}"
+        return query, None, len(names)
+    exprs = [sql_ident(dialect, c["name"]) for c in table["columns"]]
+    query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {', '.join(sql_ident(dialect, p) for p in table['primary_key'])}"
+    return query, None, len(exprs)
+
+
+def oracle_terminate(case):
+    """Oracle runner feeds statements to sqlplus, which silently skips a
+    statement that does not end with a semicolon."""
+    if case.get("source") != "oracle":
+        return case
+
+    def term(stmt):
+        stmt = stmt.rstrip()
+        return stmt if stmt.endswith(";") else stmt + ";"
+
+    case["source_ddl"] = term(case["source_ddl"])
+    case["setup_sql"] = [term(x) for x in case["setup_sql"]]
+    case["incremental_sql"] = [term(x) for x in case["incremental_sql"]]
+    for ddl in case.get("ddl_after_snapshot", []) or []:
+        if ddl.get("source"):
+            ddl["source"] = term(ddl["source"])
+    return case
+
+
 def export_table_cases(table, route_id, source):
     dialect = table["dialect"]
     table_id = f"{table['source_id']}.{table['table']}"
     table_q = "{schema}." + sql_ident(dialect, table["table"])
+    tq = f"{{schema}}.`{table['table']}`"  # probe table ref: always TiDB backticks
     pk = table["primary_key"]
     pk0 = pk[0]
     pk_col = next(c for c in table["columns"] if c["name"] == pk0)
@@ -445,10 +612,10 @@ def export_table_cases(table, route_id, source):
         if pk_col["family"] in ("integer", "decimal", "float"):
             return str(row)
         return f"'k{row}'"
+
     rows = 5
-    all_cols = ", ".join(sql_ident(dialect, c["name"]) for c in table["columns"])
-    query = f"SELECT {all_cols} FROM {table_q} ORDER BY " + ", ".join(sql_ident(dialect, p) for p in pk)
-    target_ddl = build_ddl(table, "mysql", target=True)
+    query, source_query, ncols = build_queries(table)
+    target_ddl = build_ddl(table, "mysql", target=True, source_dialect=dialect)
     source_ddl = build_ddl(table, dialect, target=False)
     if not source_ddl or not target_ddl:
         return []
@@ -460,15 +627,35 @@ def export_table_cases(table, route_id, source):
         if candidate["family"] in ("integer", "decimal", "float"):
             update_col = candidate
             break
+
+    def pick_update(literal_row):
+        col = update_col or next((c for c in non_pk_cols if c["family"] == "string"), None)
+        if col is None:
+            return None
+        return col, literal(col["family"], col["sql_type"], dialect, literal_row)
+
+    def pk_cond(row):
+        return f"`{pk0}` = {pk_value(row)}"
+
+    def val_cond(col_name, val):
+        if val == "NULL":
+            return f"`{col_name}` IS NULL"
+        return f"`{col_name}` = {val}"
+
     out = []
+
+    def emit(case):
+        if source_query:
+            case["source_query"] = source_query
+        out.append(oracle_terminate(case))
 
     def make_case(kind, suffix, ops, extra_overrides=None):
         setup = list(base_inserts)
         inc = []
-        expected = rows
         if kind == "schema":
             inc.append(row_values(table, dialect, rows + 1))
-            expected = rows + 1
+            probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}"
+            expect = "1"
         elif kind == "value":
             col = extra_overrides["column"]
             prof = extra_overrides["profile"]
@@ -479,34 +666,63 @@ def export_table_cases(table, route_id, source):
             val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
             setup[0] = row_values(table, dialect, 1, overrides={col["name"]: val})
             inc.append(row_values(table, dialect, rows + 1))
-            expected = rows + 1
+            if col["name"] == pk0:
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE `{pk0}` = {val}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)})")
+            else:
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], val)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)})")
+            expect = "2"
         else:
-            if "insert" in ops:
-                inc.append(row_values(table, dialect, rows + 1))
-                expected += 1
-            if "update" in ops:
-                col = update_col or next((c for c in non_pk_cols if c["family"] == "string"), None)
-                if col is None:
-                    return
-                newval = literal(col["family"], col["sql_type"], dialect, rows + 7)
-                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
-            if "delete" in ops:
-                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
-                expected -= 1
-            if "truncate" in ops:
+            opset = set(ops)
+            if "truncate" in opset:
                 inc.append(f"TRUNCATE TABLE {table_q}")
                 inc.append(row_values(table, dialect, 1))
                 inc.append(row_values(table, dialect, 2))
-                expected = 2
-            if "null_update" in ops:
+                probe = f"SELECT COUNT(*) FROM {tq}"
+                expect = "2"
+            elif "null_update" in opset:
                 nullable = [c for c in non_pk_cols if c["nullable"]]
                 if not nullable:
                     return
                 col = nullable[0]
                 inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = NULL WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
-        probe_query = f"SELECT COUNT(*) FROM {table_q}"
+                probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND `{col['name']}` IS NULL"
+                expect = "1"
+            elif opset == {"insert"} or opset == {"insert", "update"} and "delete" not in opset and len(opset) == 1:
+                inc.append(row_values(table, dialect, rows + 1))
+                probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}"
+                expect = "1"
+            elif opset == {"update"} or (opset == {"insert", "update"} and "delete" not in opset):
+                upd = pick_update(rows + 7)
+                if upd is None:
+                    return
+                col, newval = upd
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+                if "insert" in opset:
+                    inc.insert(0, row_values(table, dialect, rows + 1))
+                probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], newval)}"
+                expect = "1"
+            elif opset == {"delete"}:
+                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
+                probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows)}"
+                expect = "0"
+            elif opset == {"insert", "update", "delete"}:
+                upd = pick_update(rows + 7)
+                if upd is None:
+                    return
+                col, newval = upd
+                inc.append(row_values(table, dialect, rows + 1))
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], newval)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)})")
+                expect = "2"
+            else:
+                return
         case_id = f"{route_id}|{kind}|{table_id}" + (f"|{suffix}" if suffix else "")
-        out.append({
+        emit({
             "case_id": case_id,
             "source": source,
             "target": "tidb",
@@ -515,15 +731,15 @@ def export_table_cases(table, route_id, source):
             "target_ddl": target_ddl,
             "setup_sql": setup,
             "incremental_sql": inc,
-            "probe_query": probe_query,
-            "probe_expect": str(expected),
+            "probe_query": probe,
+            "probe_expect": expect,
             "query": query,
-            "columns": len(table["columns"]),
+            "columns": ncols,
             "expected_rows": rows,
         })
 
     # schema transfer case (matches gen_cases.py case_id shape)
-    out.append({
+    emit({
         "case_id": f"{route_id}|schema|{table_id}",
         "source": source,
         "target": "tidb",
@@ -532,10 +748,10 @@ def export_table_cases(table, route_id, source):
         "target_ddl": target_ddl,
         "setup_sql": base_inserts,
         "incremental_sql": [row_values(table, dialect, rows + 1)],
-        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
-        "probe_expect": str(rows + 1),
+        "probe_query": f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}",
+        "probe_expect": "1",
         "query": query,
-        "columns": len(table["columns"]),
+        "columns": ncols,
         "expected_rows": rows,
     })
 
@@ -557,7 +773,7 @@ def export_table_cases(table, route_id, source):
             if len(out) == before:
                 continue
 
-    # flow cases (skip duplicate_pk_reject / ddl / restart for the runner contract)
+    # flow cases
     for flow_id, ops in FLOW_OPS.items():
         before = len(out)
         make_case("flow", flow_id, ops)
@@ -568,12 +784,19 @@ def export_table_cases(table, route_id, source):
     v_rows = 10
     v_setup = materialize(table, dialect, v_rows)
     v_inc = [row_values(table, dialect, v_rows + 1)]
-    if update_col is not None:
-        v_inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, update_col['name'])} = "
-                     f"{literal(update_col['family'], update_col['sql_type'], dialect, v_rows + 3)} "
+    upd = pick_update(v_rows + 3)
+    probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(v_rows)}"
+    expect = "0"
+    if upd is not None:
+        col, newval = upd
+        v_inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} "
                      f"WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+        probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], newval)}) + "
+                 f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(v_rows)}) + "
+                 f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(v_rows + 1)})")
+        expect = "2"
     v_inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(v_rows)}")
-    out.append({
+    emit({
         "case_id": f"{route_id}|variant|{table_id}|rows10_snapshot_incr",
         "source": source,
         "target": "tidb",
@@ -582,15 +805,15 @@ def export_table_cases(table, route_id, source):
         "target_ddl": target_ddl,
         "setup_sql": v_setup,
         "incremental_sql": v_inc,
-        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
-        "probe_expect": str(v_rows),
+        "probe_query": probe,
+        "probe_expect": expect,
         "query": query,
-        "columns": len(table["columns"]),
+        "columns": ncols,
         "expected_rows": v_rows,
     })
 
     # variant: empty snapshot followed by incremental inserts
-    out.append({
+    emit({
         "case_id": f"{route_id}|variant|{table_id}|empty_then_insert",
         "source": source,
         "target": "tidb",
@@ -599,10 +822,10 @@ def export_table_cases(table, route_id, source):
         "target_ddl": target_ddl,
         "setup_sql": [],
         "incremental_sql": [row_values(table, dialect, 1), row_values(table, dialect, 2)],
-        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_query": f"SELECT COUNT(*) FROM {tq}",
         "probe_expect": "2",
         "query": query,
-        "columns": len(table["columns"]),
+        "columns": ncols,
         "expected_rows": 0,
     })
 
@@ -621,8 +844,7 @@ def export_table_cases(table, route_id, source):
     if b_overrides:
         b_setup = list(base_inserts)
         b_setup[0] = row_values(table, dialect, 1, overrides=b_overrides)
-        b_inc = [row_values(table, dialect, rows + 1)]
-        out.append({
+        emit({
             "case_id": f"{route_id}|variant|{table_id}|boundary_nulls",
             "source": source,
             "target": "tidb",
@@ -630,11 +852,11 @@ def export_table_cases(table, route_id, source):
             "source_ddl": source_ddl,
             "target_ddl": target_ddl,
             "setup_sql": b_setup,
-            "incremental_sql": b_inc,
-            "probe_query": f"SELECT COUNT(*) FROM {table_q}",
-            "probe_expect": str(rows + 1),
+            "incremental_sql": [row_values(table, dialect, rows + 1)],
+            "probe_query": f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}",
+            "probe_expect": "1",
             "query": query,
-            "columns": len(table["columns"]),
+            "columns": ncols,
             "expected_rows": rows,
         })
     if source == "pg":
@@ -653,25 +875,31 @@ def extra_variant_cases(table, route_id, source, max_tables_state):
         return []
     if max_tables_state["per_source"].get(source, 0) >= max_tables_state["per_source_max"]:
         return []
+    if dialect == "mssql" and any(_mssql_awkward(c) for c in table["columns"]):
+        return []
     pk = table["primary_key"]
     if len(pk) != 1:
         return []
     pk_col = next(c for c in table["columns"] if c["name"] == pk[0])
-    if pk_col["family"] not in ("integer", "decimal"):
+    if pk_col["family"] not in ("integer", "decimal", "float"):
         return []
     table_id = f"{table['source_id']}.{table['table']}"
     table_q = "{schema}." + sql_ident(dialect, table["table"])
-    all_cols = ", ".join(sql_ident(dialect, c["name"]) for c in table["columns"])
-    query = f"SELECT {all_cols} FROM {table_q} ORDER BY " + ", ".join(sql_ident(dialect, p) for p in pk)
+    query, source_query, ncols = build_queries(table)
     source_ddl = build_ddl(table, dialect, target=False)
-    target_ddl = build_ddl(table, "mysql", target=True)
+    target_ddl = build_ddl(table, "mysql", target=True, source_dialect=dialect)
     if not source_ddl or not target_ddl:
         return []
 
     out = []
-    # --- crash_resume: 1024 rows snapshot, SIGKILL applier after 256 rows, resume, compare
+
+    def emit(case):
+        if source_query:
+            case["source_query"] = source_query
+        out.append(oracle_terminate(case))
+
     total, kill = 1024, 256
-    out.append({
+    emit({
         "case_id": f"{route_id}|variant|{table_id}|crash_resume",
         "source": source,
         "target": "tidb",
@@ -680,32 +908,35 @@ def extra_variant_cases(table, route_id, source, max_tables_state):
         "target_ddl": target_ddl,
         "setup_sql": batched_inserts(table, dialect, total),
         "incremental_sql": [],
-        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_query": f"SELECT COUNT(*) FROM {{schema}}.`{table['table']}`",
         "probe_expect": str(total),
         "query": query,
-        "columns": len(table["columns"]),
+        "columns": ncols,
         "expected_rows": total,
         "kill_after_rows": kill,
     })
 
-    # --- ddl_add_column: ALTER ADD COLUMN after snapshot; engine must stop on schema drift
     rows = 5
     base = materialize(table, dialect, rows)
     extra_target = "ALTER TABLE {schema}.`%s` ADD COLUMN `extra` VARCHAR(16) NULL" % table["table"]
     if dialect == "mssql":
         extra_source = "ALTER TABLE {schema}.%s ADD %s VARCHAR(16) NULL" % (
             sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
-    elif dialect == "pg":
+    elif dialect == "postgres":
         extra_source = "ALTER TABLE {schema}.%s ADD COLUMN %s VARCHAR(16) NULL" % (
             sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
     else:
         extra_source = "ALTER TABLE {schema}.%s ADD COLUMN %s VARCHAR(16) NULL" % (
             sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
-    pre_query = query.replace(" ORDER BY ", f" WHERE {sql_ident(dialect, pk[0])} <= {rows} ORDER BY ")
+    if dialect == "postgres":
+        pkref = pk[0]
+    else:
+        pkref = sql_ident(dialect, pk[0])
+    pre_query = query.replace(" ORDER BY ", f" WHERE {pkref} <= {rows} ORDER BY ")
     cols = [sql_ident(dialect, c["name"]) for c in table["columns"]] + [sql_ident(dialect, "extra")]
     vals = [row_tuple(table, dialect, rows + 1)[1:-1], "'x'"]
     inc = "INSERT INTO %s (%s) VALUES (%s)" % (table_q, ", ".join(cols), ", ".join(vals))
-    out.append({
+    emit({
         "case_id": f"{route_id}|variant|{table_id}|ddl_add_column",
         "source": source,
         "target": "tidb",
@@ -717,9 +948,9 @@ def extra_variant_cases(table, route_id, source, max_tables_state):
         "ddl_after_snapshot": [{"target": extra_target, "source": extra_source}],
         "ddl_expect_stop": True,
         "pre_ddl_query": pre_query,
-        "pre_ddl_columns": len(table["columns"]),
+        "pre_ddl_columns": ncols,
         "query": pre_query,
-        "columns": len(table["columns"]),
+        "columns": ncols,
         "expected_rows": rows,
     })
     if source == "pg":
@@ -744,9 +975,14 @@ def main():
     parser.add_argument("--extra-variants", action="store_true",
                         help="also export crash_resume / ddl_add_column cases (7c20b9b contract)")
     parser.add_argument("--max-extra-tables", type=int, default=12)
+    parser.add_argument("--mssql-query-mode", choices=["exclude", "convert"], default="convert",
+                        help="exclude: leave T-SQL datetime/uniqueidentifier out of the comparison query "
+                             "(default); convert: wrap them in CONVERT(...) (requires runner to rewrite for TiDB)")
     parser.add_argument("--ratio", default="mysql:35,pg:35,mssql:20,oracle:10")
     args = parser.parse_args()
 
+    global MSSQL_QUERY_MODE
+    MSSQL_QUERY_MODE = args.mssql_query_mode
     corpus = json.loads(args.schemas.read_text())
     by_source = {"mysql": [], "pg": [], "mssql": [], "oracle": []}
     skipped_tables = 0

@@ -121,6 +121,18 @@ external runner does not wire yet. Re-run order: `extract_schemas.py` →
 `annotate_sources.py` → `gen_cases.py` → `export_runner_cases.py` →
 `verify_corpus.py`.
 
+## v7 export normalisations
+
+- MySQL/MSSQL string columns carry `COLLATE utf8mb4_bin` on both source and
+  TiDB target DDL; `ENUM`/`SET` keep their definition and generated literals use
+  the first member.
+- Unbounded `NUMBER`/`NUMERIC` map to `BIGINT` and receive integer literals
+  (text comparison stays identical between Oracle/PG and TiDB).
+- MSSQL datetime columns target `DATETIME(3)` (`DATETIME(6)` for `datetime2`);
+  T-SQL `datetime`/`uniqueidentifier` columns are synced but **excluded from the
+  shared comparison query** because go-mssqldb returns them in a binary/driver
+  form that does not match TiDB text (they stay in DDL/setup/incremental).
+
 ## Adding schemas
 
 1. Drop the DDL into `ddl/` and add its entry (url, project, license, dialect)

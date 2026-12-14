@@ -35,6 +35,9 @@ def reasons_for(table):
         if not ex.IDENT.match(col["name"]):
             reasons.append("invalid_identifier")
             break
+    if ex.has_mssql_rowversion(table):
+        reasons.append("mssql_rowversion_unsupported")
+        return sorted(set(reasons))
     ok = ex.eligible(table) if dialect in ("mysql", "postgres") else ex.eligible_external(norm)
     if not ok and not reasons:
         for col in norm["columns"]:
