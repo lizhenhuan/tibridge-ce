@@ -393,7 +393,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		// Kill as soon as enough snapshot rows landed, then resume from the
 		// checkpoint; the final row-by-row comparison proves the restart
 		// neither lost nor duplicated a row.
-		if err := waitAtLeast(ctx, target, countQuery(schema, c.Table), c.KillAfterRows, 5*time.Minute); err != nil {
+		if err := waitAtLeastOrExit(ctx, target, countQuery(schema, c.Table), c.KillAfterRows, 5*time.Minute, handle); err != nil {
 			return fmt.Errorf("crash point: %w", err)
 		}
 		handle.Stop()
@@ -408,7 +408,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		rows = 1024
 	}
 	if rows > 0 {
-		if err := waitRows(ctx, target, countQuery(schema, c.Table), rows, 10*time.Minute); err != nil {
+		if err := waitRowsOrExit(ctx, target, countQuery(schema, c.Table), rows, 10*time.Minute, handle); err != nil {
 			return fmt.Errorf("snapshot: %w", err)
 		}
 	}
@@ -450,7 +450,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		}
 		if c.ProbeQuery != "" && !c.DDLExpectStop {
 			probe := replace(targetQueryFor(c.Source, c.ProbeQuery))
-			if err := waitUntil(ctx, 5*time.Minute, func() error {
+			if err := waitUntilOrExit(ctx, 5*time.Minute, 2*time.Second, handle, func() error {
 				var got string
 				if err := target.QueryRowContext(ctx, probe).Scan(&got); err != nil {
 					return err
@@ -521,11 +521,12 @@ func countQuery(schema, table string) string {
 	return "SELECT COUNT(*) FROM `" + schema + "`.`" + table + "`"
 }
 
-// waitAtLeast waits until the query returns at least want, unlike waitRows
-// which needs an exact count: a snapshot can finish between polls.
-func waitAtLeast(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration) error {
+// waitAtLeastOrExit waits until the query returns at least want, but fails as
+// soon as the applier exits: a dead capture never reaches the count, and a 10
+// minute poll would make every broken case look like a hang.
+func waitAtLeastOrExit(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration, handle *SyncHandle) error {
 	var last int
-	return waitUntilEvery(ctx, timeout, 500*time.Millisecond, func() error {
+	return waitUntilOrExit(ctx, timeout, 500*time.Millisecond, handle, func() error {
 		if err := db.QueryRowContext(ctx, query).Scan(&last); err != nil {
 			return err
 		}
@@ -534,6 +535,46 @@ func waitAtLeast(ctx context.Context, db *sql.DB, query string, want int, timeou
 		}
 		return fmt.Errorf("waiting for at least %d rows, last saw %d", want, last)
 	})
+}
+
+// waitRowsOrExit is waitRows with the same early-exit check.
+func waitRowsOrExit(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration, handle *SyncHandle) error {
+	var last int
+	return waitUntilOrExit(ctx, timeout, 500*time.Millisecond, handle, func() error {
+		if err := db.QueryRowContext(ctx, query).Scan(&last); err != nil {
+			return err
+		}
+		if last == want {
+			return nil
+		}
+		return fmt.Errorf("waiting for %d rows, last saw %d", want, last)
+	})
+}
+
+// waitUntilOrExit is waitUntilEvery that stops at an applier exit instead of
+// retrying a count that can never arrive.
+func waitUntilOrExit(ctx context.Context, timeout, interval time.Duration, handle *SyncHandle, probe func() error) error {
+	deadline := time.Now().Add(timeout)
+	var last error
+	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if handle != nil && handle.Exited() {
+			return fmt.Errorf("applier exited while waiting: %v", handle.ExitError())
+		}
+		if err := probe(); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+	return last
 }
 
 // dropMSSQLCase removes the capture instance before the table, then the empty

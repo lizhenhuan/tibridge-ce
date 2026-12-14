@@ -2,7 +2,13 @@
 
 package e2e
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
 
 // TestTargetQueryFor pins the dialect rewrite: the corpus writes each case's
 // query in the source dialect, but the runner compares against a TiDB target.
@@ -44,5 +50,31 @@ func TestOracleTableRefs(t *testing.T) {
 	}
 	if _, _, err := oracleTableRefs("ALTER TABLE t ADD COLUMN x NUMBER"); err == nil {
 		t.Error("a DDL without CREATE TABLE must be rejected")
+	}
+}
+
+// TestWaitUntilOrExitFailsFast pins the pilot fix: a dead applier must fail a
+// wait immediately, not after the full timeout (one bad case used to burn 10m).
+func TestWaitUntilOrExitFailsFast(t *testing.T) {
+	dead := make(chan error)
+	close(dead)
+	handle := &SyncHandle{done: dead, exitErr: errors.New("schema drift")}
+	started := time.Now()
+	err := waitUntilOrExit(context.Background(), 10*time.Minute, 10*time.Millisecond, handle,
+		func() error { return errors.New("count never reaches the target") })
+	if err == nil || !strings.Contains(err.Error(), "applier exited") {
+		t.Fatalf("err = %v, want applier-exit failure", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("took %s, want an immediate failure", elapsed)
+	}
+}
+
+// TestWaitUntilOrExitSucceeds proves the exit check does not mask a live wait.
+func TestWaitUntilOrExitSucceeds(t *testing.T) {
+	handle := &SyncHandle{done: make(chan error)}
+	if err := waitUntilOrExit(context.Background(), time.Second, 10*time.Millisecond, handle,
+		func() error { return nil }); err != nil {
+		t.Fatalf("live applier wait failed: %v", err)
 	}
 }

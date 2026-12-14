@@ -619,6 +619,20 @@ func (h *SyncHandle) WaitExit(ctx context.Context) error {
 	}
 }
 
+// Exited reports whether the applier has already exited, without blocking.
+// Call ExitError only after Exited returns true: closing done publishes it.
+func (h *SyncHandle) Exited() bool {
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// ExitError is the applier's exit error, valid once Exited is true.
+func (h *SyncHandle) ExitError() error { return h.exitErr }
+
 // Stop kills the applier and waits for it to exit. It is idempotent so a
 // scenario can crash the applier on purpose and still defer Stop.
 func (h *SyncHandle) Stop() {
