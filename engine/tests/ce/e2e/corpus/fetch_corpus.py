@@ -97,6 +97,54 @@ SOURCES = [
         "project": "WordPress core schema (wp-admin/includes/schema.php)",
         "license": "GPL-2.0-or-later",
     },
+    {
+        "id": "oracle_hr",
+        "file": "hr_create.sql",
+        "dialect": "oracle",
+        "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/human_resources/hr_create.sql",
+        "project": "Oracle Database Sample Schemas - Human Resources (HR)",
+        "license": "MIT (Oracle db-sample-schemas)",
+    },
+    {
+        "id": "oracle_oe",
+        "file": "oe_cre.sql",
+        "dialect": "oracle",
+        "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/order_entry/oe_cre.sql",
+        "project": "Oracle Database Sample Schemas - Order Entry (OE)",
+        "license": "MIT (Oracle db-sample-schemas)",
+    },
+    {
+        "id": "oracle_sh",
+        "file": "sh_create.sql",
+        "dialect": "oracle",
+        "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/sales_history/sh_create.sql",
+        "project": "Oracle Database Sample Schemas - Sales History (SH)",
+        "license": "MIT (Oracle db-sample-schemas)",
+    },
+    {
+        "id": "oracle_co",
+        "file": "co_create.sql",
+        "dialect": "oracle",
+        "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/customer_orders/co_create.sql",
+        "project": "Oracle Database Sample Schemas - Customer Orders (CO)",
+        "license": "MIT (Oracle db-sample-schemas)",
+    },
+    {
+        "id": "mediawiki_mysql",
+        "file": "tables-generated.sql",
+        "dialect": "mysql",
+        "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/REL1_41/maintenance/tables-generated.sql",
+        "project": "MediaWiki core schema (maintenance/tables-generated.sql, REL1_41)",
+        "license": "GPL-2.0-or-later",
+    },
+    {
+        "id": "adventureworks_mssql",
+        "file": "instawdb.sql",
+        "dialect": "mssql",
+        "url": "https://cdn.jsdelivr.net/gh/microsoft/sql-server-samples@master/samples/databases/adventure-works/oltp-install-script/instawdb.sql",
+        "project": "AdventureWorks OLTP sample database (Microsoft sql-server-samples)",
+        "license": "MIT",
+    },
 ]
 
 
@@ -109,10 +157,10 @@ def sha256(path: Path) -> str:
 
 
 def fetch(source, force=False):
-    target = DDL_DIR / source["file"]
+    target = DDL_DIR / source["id"] / source["file"]
     if target.exists() and not force:
         return sha256(target)
-    DDL_DIR.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(source["url"], headers={"User-Agent": "tibridge-e2e-corpus"})
     with urllib.request.urlopen(request, timeout=120) as response:
         data = response.read()
@@ -125,7 +173,7 @@ def main():
     offline = "--offline" in sys.argv
     manifest = []
     for source in SOURCES:
-        target = DDL_DIR / source["file"]
+        target = DDL_DIR / source["id"] / source["file"]
         if offline and not target.exists():
             print(f"skip {source['id']:18s} not downloaded", file=sys.stderr)
             continue

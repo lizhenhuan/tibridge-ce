@@ -1,0 +1,8 @@
+{
+  "id": "pagila_pg",
+  "dialect": "postgres",
+  "project": "pagila (PostgreSQL sample DVD rental database)",
+  "license": "BSD-3-Clause (pagila project)",
+  "url": "https://cdn.jsdelivr.net/gh/devrimgunduz/pagila@master/pagila-schema.sql",
+  "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536"
+}

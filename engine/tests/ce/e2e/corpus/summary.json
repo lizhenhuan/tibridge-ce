@@ -1,6 +1,6 @@
 {
-  "tables": 209,
-  "columns": 1455,
+  "tables": 364,
+  "columns": 2529,
   "routes": [
     "mysql2tidb",
     "pg2tidb",
@@ -10,27 +10,29 @@
     "tidb2mssql",
     "tidb2oracle"
   ],
-  "total_cases": 38210,
+  "total_cases": 75142,
   "by_kind": {
-    "schema": 824,
-    "value": 29146,
-    "flow": 8240
+    "schema": 1444,
+    "value": 49150,
+    "flow": 17328,
+    "variant": 7220
   },
   "by_route": {
-    "mssql2tidb": 1100,
-    "mysql2tidb": 5620,
-    "oracle2tidb": 881,
-    "pg2tidb": 1467,
-    "tidb2mssql": 9714,
-    "tidb2oracle": 9714,
-    "tidb2pg": 9714
+    "mssql2tidb": 4774,
+    "mysql2tidb": 9023,
+    "oracle2tidb": 2736,
+    "pg2tidb": 1705,
+    "tidb2mssql": 18968,
+    "tidb2oracle": 18968,
+    "tidb2pg": 18968
   },
   "by_priority": {
-    "P0": 4120,
-    "P1": 29146,
-    "P2": 4944
+    "P0": 10108,
+    "P1": 53482,
+    "P2": 11552
   },
   "sources": [
+    "adventureworks_mssql",
     "chinook_mssql",
     "chinook_mysql",
     "chinook_oracle",
@@ -69,7 +71,12 @@
     "flinkcdc_tidb_cdc_column_type_test",
     "flinkcdc_tidb_cdc_region_switch_test",
     "flinkcdc_tidb_cdc_tidb_inventory",
+    "mediawiki_mysql",
     "northwind_mssql",
+    "oracle_co",
+    "oracle_hr",
+    "oracle_oe",
+    "oracle_sh",
     "sakila_mysql",
     "sakila_pg",
     "wordpress_mysql"

@@ -1,0 +1,8 @@
+{
+  "id": "employees_mysql",
+  "dialect": "mysql",
+  "project": "MySQL employees sample database (test_db)",
+  "license": "CC-BY-SA-3.0",
+  "url": "https://raw.githubusercontent.com/datacharmer/test_db/master/employees.sql",
+  "sha256": "cfe3f89f7b21326c516ba65d253e35e795877e9bb60c388520d915f348403a9a"
+}

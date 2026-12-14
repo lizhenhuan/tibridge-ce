@@ -1,0 +1,8 @@
+{
+  "id": "chinook_pg",
+  "dialect": "postgres",
+  "project": "Chinook sample database",
+  "license": "MIT",
+  "url": "https://cdn.jsdelivr.net/gh/lerocha/chinook-database@master/ChinookDatabase/DataSources/Chinook_PostgreSql.sql",
+  "sha256": "e3fde5c1a5b51a2a91429a702c9ca6e69ba56e6c7f5e112724d70c3d03db695e"
+}

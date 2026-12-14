@@ -115,6 +115,10 @@ def map_type(sql_type, family):
         return "JSON"
     if base in ("uuid", "uniqueidentifier"):
         return "CHAR(36)"
+    if base == "sysname":
+        return "VARCHAR(128)"
+    if base == "xml":
+        return "LONGTEXT"
     if family == "string":
         return "VARCHAR(255)"
     if family == "integer":
@@ -313,6 +317,25 @@ def row_values(table, dialect, row, overrides=None, null_row=None):
     return f"INSERT INTO {{schema}}.{sql_ident(dialect, table['table'])} (" + ", ".join(cols) + ") VALUES (" + ", ".join(vals) + ")"
 
 
+def row_tuple(table, dialect, row, null_row=None):
+    """Return "(v1, v2, ...)" for one generated row."""
+    single = row_values(table, dialect, row, null_row=null_row)
+    start = single.index("VALUES (") + len("VALUES ")
+    return single[start:]
+
+
+def batched_inserts(table, dialect, total_rows, batch=64):
+    """Insert rows 1..total_rows with multi-row INSERT statements."""
+    cols = ", ".join(sql_ident(dialect, c["name"]) for c in table["columns"])
+    head = f"INSERT INTO {{schema}}.{sql_ident(dialect, table['table'])} ({cols}) VALUES "
+    stmts = []
+    for start in range(1, total_rows + 1, batch):
+        end = min(start + batch - 1, total_rows)
+        tuples = ", ".join(row_tuple(table, dialect, r) for r in range(start, end + 1))
+        stmts.append(head + tuples)
+    return stmts
+
+
 def materialize(table, dialect, rows=5):
     stmts = []
     for r in range(1, rows + 1):
@@ -371,6 +394,8 @@ def eligible_external(table):
 
 
 FLOW_OPS = {
+    "insert_only": ["insert"],
+    "update_all_rows": ["update"],
     "snapshot_bulk_insert": ["insert"],
     "snapshot_insert_update_delete": ["insert", "update", "delete"],
     "update_only": ["update"],
@@ -510,6 +535,165 @@ def export_table_cases(table, route_id, source):
         make_case("flow", flow_id, ops)
         if len(out) > before:
             out[-1]["case_id"] = f"{route_id}|flow|{table_id}|{flow_id}"
+
+    # variant: 10 rows snapshot + INSERT/UPDATE/DELETE
+    v_rows = 10
+    v_setup = materialize(table, dialect, v_rows)
+    v_inc = [row_values(table, dialect, v_rows + 1)]
+    if update_col is not None:
+        v_inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, update_col['name'])} = "
+                     f"{literal(update_col['family'], update_col['sql_type'], dialect, v_rows + 3)} "
+                     f"WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+    v_inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(v_rows)}")
+    out.append({
+        "case_id": f"{route_id}|variant|{table_id}|rows10_snapshot_incr",
+        "source": source,
+        "target": "tidb",
+        "table": table["table"],
+        "source_ddl": source_ddl,
+        "target_ddl": target_ddl,
+        "setup_sql": v_setup,
+        "incremental_sql": v_inc,
+        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_expect": str(v_rows),
+        "query": query,
+        "columns": len(table["columns"]),
+        "expected_rows": v_rows,
+    })
+
+    # variant: empty snapshot followed by incremental inserts
+    out.append({
+        "case_id": f"{route_id}|variant|{table_id}|empty_then_insert",
+        "source": source,
+        "target": "tidb",
+        "table": table["table"],
+        "source_ddl": source_ddl,
+        "target_ddl": target_ddl,
+        "setup_sql": [],
+        "incremental_sql": [row_values(table, dialect, 1), row_values(table, dialect, 2)],
+        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_expect": "2",
+        "query": query,
+        "columns": len(table["columns"]),
+        "expected_rows": 0,
+    })
+
+    # variant: boundary + NULL values in the snapshot rows
+    boundary = {
+        "integer": "max", "decimal": "max", "float": "large", "string": "emoji",
+        "temporal": "far_future", "binary": "empty", "special": "sample", "boolean": "true",
+    }
+    b_overrides = {}
+    for col in table["columns"]:
+        if col["name"] in pk:
+            continue
+        prof = boundary.get(col["family"])
+        if prof:
+            b_overrides[col["name"]] = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
+    if b_overrides:
+        b_setup = list(base_inserts)
+        b_setup[0] = row_values(table, dialect, 1, overrides=b_overrides)
+        b_inc = [row_values(table, dialect, rows + 1)]
+        out.append({
+            "case_id": f"{route_id}|variant|{table_id}|boundary_nulls",
+            "source": source,
+            "target": "tidb",
+            "table": table["table"],
+            "source_ddl": source_ddl,
+            "target_ddl": target_ddl,
+            "setup_sql": b_setup,
+            "incremental_sql": b_inc,
+            "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+            "probe_expect": str(rows + 1),
+            "query": query,
+            "columns": len(table["columns"]),
+            "expected_rows": rows,
+        })
+    return out
+
+
+
+
+def extra_variant_cases(table, route_id, source, max_tables_state):
+    """crash_resume and ddl_add_column cases using the 7c20b9b contract fields."""
+    dialect = table["dialect"]
+    if dialect == "oracle":
+        return []
+    if max_tables_state["count"] >= max_tables_state["max"]:
+        return []
+    if max_tables_state["per_source"].get(source, 0) >= max_tables_state["per_source_max"]:
+        return []
+    pk = table["primary_key"]
+    if len(pk) != 1:
+        return []
+    pk_col = next(c for c in table["columns"] if c["name"] == pk[0])
+    if pk_col["family"] not in ("integer", "decimal"):
+        return []
+    table_id = f"{table['source_id']}.{table['table']}"
+    table_q = "{schema}." + sql_ident(dialect, table["table"])
+    all_cols = ", ".join(sql_ident(dialect, c["name"]) for c in table["columns"])
+    query = f"SELECT {all_cols} FROM {table_q} ORDER BY " + ", ".join(sql_ident(dialect, p) for p in pk)
+    source_ddl = build_ddl(table, dialect, target=False)
+    target_ddl = build_ddl(table, "mysql", target=True)
+    if not source_ddl or not target_ddl:
+        return []
+
+    out = []
+    # --- crash_resume: 1024 rows snapshot, SIGKILL applier after 256 rows, resume, compare
+    total, kill = 1024, 256
+    out.append({
+        "case_id": f"{route_id}|variant|{table_id}|crash_resume",
+        "source": source,
+        "target": "tidb",
+        "table": table["table"],
+        "source_ddl": source_ddl,
+        "target_ddl": target_ddl,
+        "setup_sql": batched_inserts(table, dialect, total),
+        "incremental_sql": [],
+        "probe_query": f"SELECT COUNT(*) FROM {table_q}",
+        "probe_expect": str(total),
+        "query": query,
+        "columns": len(table["columns"]),
+        "expected_rows": total,
+        "kill_after_rows": kill,
+    })
+
+    # --- ddl_add_column: ALTER ADD COLUMN after snapshot; engine must stop on schema drift
+    rows = 5
+    base = materialize(table, dialect, rows)
+    extra_target = "ALTER TABLE {schema}.`%s` ADD COLUMN `extra` VARCHAR(16) NULL" % table["table"]
+    if dialect == "mssql":
+        extra_source = "ALTER TABLE {schema}.%s ADD %s VARCHAR(16) NULL" % (
+            sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
+    elif dialect == "pg":
+        extra_source = "ALTER TABLE {schema}.%s ADD COLUMN %s VARCHAR(16) NULL" % (
+            sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
+    else:
+        extra_source = "ALTER TABLE {schema}.%s ADD COLUMN %s VARCHAR(16) NULL" % (
+            sql_ident(dialect, table["table"]), sql_ident(dialect, "extra"))
+    pre_query = query.replace(" ORDER BY ", f" WHERE {sql_ident(dialect, pk[0])} <= {rows} ORDER BY ")
+    cols = [sql_ident(dialect, c["name"]) for c in table["columns"]] + [sql_ident(dialect, "extra")]
+    vals = [row_tuple(table, dialect, rows + 1)[1:-1], "'x'"]
+    inc = "INSERT INTO %s (%s) VALUES (%s)" % (table_q, ", ".join(cols), ", ".join(vals))
+    out.append({
+        "case_id": f"{route_id}|variant|{table_id}|ddl_add_column",
+        "source": source,
+        "target": "tidb",
+        "table": table["table"],
+        "source_ddl": source_ddl,
+        "target_ddl": target_ddl,
+        "setup_sql": base,
+        "incremental_sql": [inc],
+        "ddl_after_snapshot": [{"target": extra_target, "source": extra_source}],
+        "ddl_expect_stop": True,
+        "pre_ddl_query": pre_query,
+        "pre_ddl_columns": len(table["columns"]),
+        "query": pre_query,
+        "columns": len(table["columns"]),
+        "expected_rows": rows,
+    })
+    max_tables_state["count"] += 1
+    max_tables_state["per_source"][source] = max_tables_state["per_source"].get(source, 0) + 1
     return out
 
 
@@ -523,6 +707,9 @@ def main():
     parser.add_argument("--out", type=Path, default=HERE / "pilot-1000.json")
     parser.add_argument("--pilot", type=int, default=1000)
     parser.add_argument("--all", action="store_true", help="export every eligible case")
+    parser.add_argument("--extra-variants", action="store_true",
+                        help="also export crash_resume / ddl_add_column cases (7c20b9b contract)")
+    parser.add_argument("--max-extra-tables", type=int, default=12)
     parser.add_argument("--ratio", default="mysql:35,pg:35,mssql:20,oracle:10")
     args = parser.parse_args()
 
@@ -550,6 +737,27 @@ def main():
         src = {"postgres": "pg"}.get(table["dialect"], table["dialect"])
         by_source[src].extend(export_table_cases(table, route, src))
 
+    extra_cases = []
+    if args.extra_variants:
+        state = {"count": 0, "max": args.max_extra_tables,
+                 "per_source": {}, "per_source_max": max(1, args.max_extra_tables // 3)}
+        for table in corpus["tables"]:
+            route = {"mysql": "mysql2tidb", "postgres": "pg2tidb", "mssql": "mssql2tidb"}.get(table["dialect"])
+            if not route:
+                continue
+            if table["dialect"] in ("mysql", "postgres"):
+                if not eligible(table):
+                    continue
+            else:
+                table = lowercase_table(table)
+                if not eligible_external(table):
+                    continue
+            src = {"postgres": "pg"}.get(table["dialect"], table["dialect"])
+            case = extra_variant_cases(table, route, src, state)
+            extra_cases.extend(case)
+            if state["count"] >= state["max"]:
+                break
+
     ratio = {}
     for part in args.ratio.split(","):
         k, v = part.split(":")
@@ -563,6 +771,8 @@ def main():
             cases = sorted(by_source[src], key=lambda c: stable_key(c["case_id"]))
             want = round(args.pilot * weight / 100)
             selected.extend(cases[:want])
+    if extra_cases:
+        selected.extend(extra_cases)
     selected.sort(key=lambda c: c["case_id"])
     # unique case_ids
     seen = set()

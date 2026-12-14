@@ -19,6 +19,8 @@ import json
 import sys
 from pathlib import Path
 
+import export_runner_cases as _exporter
+
 HERE = Path(__file__).resolve().parent
 
 ROUTES = [
@@ -57,6 +59,8 @@ FLOWS = [
     ("ddl_add_column_default", ["snapshot", "insert_batch", "alter_add_column_default", "insert_more", "compare"]),
     ("ddl_add_column_nullable", ["snapshot", "insert_batch", "alter_add_column_nullable", "update_rows", "compare"]),
     ("restart_resume", ["snapshot", "insert_batch", "restart_process", "insert_more", "compare"]),
+    ("insert_only", ["snapshot", "insert_batch", "compare"]),
+    ("update_all_rows", ["snapshot", "update_all_rows", "compare"]),
 ]
 FLOW_PRIORITY = {
     "snapshot_bulk_insert": "P0",
@@ -64,6 +68,16 @@ FLOW_PRIORITY = {
     "truncate_refill": "P0",
     "duplicate_pk_reject": "P0",
 }
+
+# Scale / operation variants required by the 10k case model:
+# table structure x route x variant. `scale_rows` is the snapshot row count.
+VARIANTS = [
+    ("empty_then_insert", 0, ["snapshot_empty", "insert_batch", "compare"]),
+    ("rows10_snapshot_incr", 10, ["snapshot", "insert_batch", "update_rows", "delete_rows", "compare"]),
+    ("boundary_nulls", 10, ["snapshot", "insert_boundary", "insert_nulls", "compare"]),
+    ("crash_resume", 10, ["snapshot", "insert_batch", "sigkill_applier", "restart_applier", "insert_more", "compare"]),
+    ("precreated_target", 10, ["create_target_table", "snapshot", "insert_batch", "compare"]),
+]
 
 
 def norm_table_id(table):
@@ -98,12 +112,13 @@ def main():
 
     corpus = json.loads(args.schemas.read_text())
     tables = corpus["tables"]
-    counters = {"schema": 0, "value": 0, "flow": 0}
+    counters = {"schema": 0, "value": 0, "flow": 0, "variant": 0}
     by_route, by_priority = {}, {}
     seen = set()
     lines = []
+    matrix_rows = []
 
-    def emit(case):
+    def emit(case, variant="", scale_rows="", runner_contract=""):
         cid = case["case_id"]
         if cid in seen:
             raise SystemExit(f"duplicate case_id: {cid}")
@@ -112,12 +127,21 @@ def main():
         by_route[case["route"]["id"]] = by_route.get(case["route"]["id"], 0) + 1
         by_priority[case["priority"]] = by_priority.get(case["priority"], 0) + 1
         lines.append(json.dumps(case, ensure_ascii=False, sort_keys=True))
+        matrix_rows.append([
+            cid, case["kind"], case["priority"], case["route"]["id"],
+            case["route"]["direction"], case["route"]["source"], case["route"]["target"],
+            case["table"]["id"], case.get("column", {}).get("name", ""),
+            variant, scale_rows, ";".join(case["operations"]), runner_contract,
+        ])
 
     for table in tables:
         table_id = norm_table_id(table)
         routes = routes_for(table)
         for route in routes:
             r = {"id": route["id"], "source": route["source"], "target": route["target"], "direction": route["direction"]}
+            runner_ok = "yes" if route["id"] in ("mysql2tidb", "pg2tidb") and (
+                _exporter.eligible(table) if table["dialect"] in ("mysql", "postgres") else False
+            ) else "no"
 
             # 1. structure transfer: the corpus table itself, as declared.
             emit({
@@ -127,7 +151,7 @@ def main():
                 "route": r,
                 "table": {"id": table_id, "name": table["table"], "dialect": table["dialect"]},
                 "operations": ["snapshot", "compare", "insert_batch", "compare"],
-            })
+            }, variant="schema_transfer", scale_rows="5", runner_contract=runner_ok)
 
             # 2. boundary values, one column at a time.
             for column in table["columns"]:
@@ -142,7 +166,7 @@ def main():
                         "column": {"name": column["name"], "sql_type": column["sql_type"], "family": column["family"]},
                         "value_profile": split_profile(profile_id, column),
                         "operations": ["snapshot", "insert_profile_value", "compare"],
-                    })
+                    }, variant=f"value:{column['name']}:{profile_id}", scale_rows="5", runner_contract=runner_ok)
 
             # 3. operation flows over the real table shape.
             for flow_id, ops in FLOWS:
@@ -154,9 +178,29 @@ def main():
                     "table": {"id": table_id, "name": table["table"], "dialect": table["dialect"]},
                     "flow": flow_id,
                     "operations": ops,
-                })
+                }, variant=flow_id, scale_rows="5", runner_contract=runner_ok)
+
+            # 4. scale / operation variants (structure x route x variant).
+            for variant_id, scale_rows, ops in VARIANTS:
+                emit({
+                    "case_id": f"{route['id']}|variant|{table_id}|{variant_id}",
+                    "kind": "variant",
+                    "priority": "P0" if variant_id in ("rows10_snapshot_incr", "empty_then_insert") else "P1",
+                    "route": r,
+                    "table": {"id": table_id, "name": table["table"], "dialect": table["dialect"]},
+                    "variant": variant_id,
+                    "scale_rows": scale_rows,
+                    "operations": ops,
+                }, variant=variant_id, scale_rows=str(scale_rows), runner_contract=runner_ok)
 
     args.out.write_text("\n".join(lines) + "\n")
+    csv_path = args.out.parent / "matrix.csv"
+    import csv as _csv
+    with csv_path.open("w", newline="") as handle:
+        writer = _csv.writer(handle)
+        writer.writerow(["case_id", "kind", "priority", "route", "direction", "source", "target",
+                         "table", "column", "variant", "scale_rows", "operations", "runner_contract"])
+        writer.writerows(matrix_rows)
     summary = {
         "tables": len(tables),
         "columns": sum(len(t["columns"]) for t in tables),

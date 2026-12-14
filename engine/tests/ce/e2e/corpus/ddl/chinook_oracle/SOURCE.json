@@ -1,0 +1,8 @@
+{
+  "id": "chinook_oracle",
+  "dialect": "oracle",
+  "project": "Chinook sample database",
+  "license": "MIT",
+  "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_Oracle.sql",
+  "sha256": "9f09481f725af60a98f57ecd526b97c56b65b0056729e96f35e2ab711ea248f7"
+}

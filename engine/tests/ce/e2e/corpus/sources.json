@@ -1,5 +1,50 @@
 [
   {
+    "id": "adventureworks_mssql",
+    "file": "instawdb.sql",
+    "dialect": "mssql",
+    "url": "https://cdn.jsdelivr.net/gh/microsoft/sql-server-samples@master/samples/databases/adventure-works/oltp-install-script/instawdb.sql",
+    "project": "AdventureWorks OLTP sample database (Microsoft sql-server-samples)",
+    "license": "MIT",
+    "sha256": "d979f036750f9c7b4fb7be3d58cdbb596a74f864a6325998501b3a96c6ad53f9",
+    "bytes": 329368,
+    "tables": 71,
+    "expected_unsupported": [
+      {
+        "table": "DatabaseLog",
+        "reason": "reserved_identifier"
+      },
+      {
+        "table": "Address",
+        "reason": "no_tidb_mapping:spatiallocation:[geography]"
+      },
+      {
+        "table": "AWBuildVersion",
+        "reason": "invalid_identifier"
+      },
+      {
+        "table": "Document",
+        "reason": "no_tidb_mapping:documentnode:[hierarchyid]"
+      },
+      {
+        "table": "Employee",
+        "reason": "no_tidb_mapping:organizationnode:[hierarchyid]"
+      },
+      {
+        "table": "ProductDocument",
+        "reason": "no_tidb_mapping:documentnode:[hierarchyid]"
+      },
+      {
+        "table": "ProductProductPhoto",
+        "reason": "reserved_identifier"
+      },
+      {
+        "table": "SalesTerritory",
+        "reason": "reserved_identifier"
+      }
+    ]
+  },
+  {
     "id": "chinook_mssql",
     "file": "chinook_mssql.sql",
     "dialect": "mssql",
@@ -127,7 +172,7 @@
     "dialect": "mysql",
     "project": "Flink CDC test resources (flink-cdc)",
     "license": "Apache-2.0",
-    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-pipeline-connectors/flink-cdc-pipeline-connector-mysql/src/test/resources/ddl/column_type_test.sql",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oceanbase-cdc/src/test/resources/ddl/mysql/column_type_test.sql",
     "tables": 3,
     "expected_unsupported": []
   },
@@ -136,7 +181,7 @@
     "dialect": "mysql",
     "project": "Flink CDC test resources (flink-cdc)",
     "license": "Apache-2.0",
-    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-pipeline-connectors/flink-cdc-pipeline-connector-mysql/src/test/resources/ddl/column_type_test_mysql8.sql",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/column_type_test_mysql8.sql",
     "tables": 3,
     "expected_unsupported": [
       {
@@ -215,7 +260,7 @@
     "dialect": "mysql",
     "project": "Flink CDC test resources (flink-cdc)",
     "license": "Apache-2.0",
-    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-mysql-cdc/src/test/resources/ddl/inventory.sql",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oceanbase-cdc/src/test/resources/ddl/mysql/inventory.sql",
     "tables": 9,
     "expected_unsupported": [
       {
@@ -253,7 +298,7 @@
     "dialect": "mysql",
     "project": "Flink CDC test resources (flink-cdc)",
     "license": "Apache-2.0",
-    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-source-e2e-tests/src/test/resources/ddl/mysql_inventory.sql",
+    "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-e2e-tests/flink-cdc-pipeline-e2e-tests/src/test/resources/ddl/mysql_inventory.sql",
     "tables": 6,
     "expected_unsupported": [
       {
@@ -634,6 +679,43 @@
     ]
   },
   {
+    "id": "mediawiki_mysql",
+    "file": "tables-generated.sql",
+    "dialect": "mysql",
+    "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/REL1_41/maintenance/tables-generated.sql",
+    "project": "MediaWiki core schema (maintenance/tables-generated.sql, REL1_41)",
+    "license": "GPL-2.0-or-later",
+    "sha256": "590011827220130ac053c45d94aeda1dfdbc2f9f5df72197cffc5a525d5c76d0",
+    "bytes": 27228,
+    "tables": 57,
+    "expected_unsupported": [
+      {
+        "table": "querycache",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "querycachetwo",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "user_newtalk",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "oldimage",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "user",
+        "reason": "reserved_identifier"
+      },
+      {
+        "table": "searchindex",
+        "reason": "no_primary_key"
+      }
+    ]
+  },
+  {
     "id": "northwind_mssql",
     "file": "northwind_mssql.sql",
     "dialect": "mssql",
@@ -647,6 +729,63 @@
       {
         "table": "Order",
         "reason": "reserved_identifier"
+      }
+    ]
+  },
+  {
+    "id": "oracle_co",
+    "file": "co_create.sql",
+    "dialect": "oracle",
+    "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/customer_orders/co_create.sql",
+    "project": "Oracle Database Sample Schemas - Customer Orders (CO)",
+    "license": "MIT (Oracle db-sample-schemas)",
+    "sha256": "8ce42790ec255840bcaf22ff8bc4f53e53996ccecb318410a0b3a36a4c3d6cc1",
+    "bytes": 19570,
+    "tables": 7,
+    "expected_unsupported": []
+  },
+  {
+    "id": "oracle_hr",
+    "file": "hr_create.sql",
+    "dialect": "oracle",
+    "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/human_resources/hr_create.sql",
+    "project": "Oracle Database Sample Schemas - Human Resources (HR)",
+    "license": "MIT (Oracle db-sample-schemas)",
+    "sha256": "19bb40fdad9ff31b66aad4bb2eff1a13b730fec2f39eb13f25bd157c980e023f",
+    "bytes": 17114,
+    "tables": 7,
+    "expected_unsupported": []
+  },
+  {
+    "id": "oracle_oe",
+    "file": "oe_cre.sql",
+    "dialect": "oracle",
+    "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/order_entry/oe_cre.sql",
+    "project": "Oracle Database Sample Schemas - Order Entry (OE)",
+    "license": "MIT (Oracle db-sample-schemas)",
+    "sha256": "0edf7ca942bac4156516600af908b7497847458575c8954bcc501c120fac6f69",
+    "bytes": 10378,
+    "tables": 4,
+    "expected_unsupported": []
+  },
+  {
+    "id": "oracle_sh",
+    "file": "sh_create.sql",
+    "dialect": "oracle",
+    "url": "https://cdn.jsdelivr.net/gh/oracle-samples/db-sample-schemas@main/sales_history/sh_create.sql",
+    "project": "Oracle Database Sample Schemas - Sales History (SH)",
+    "license": "MIT (Oracle db-sample-schemas)",
+    "sha256": "739357c74c101fb043b1cf20897829392902e8a1506fcdc1e7ff8adfac67b190",
+    "bytes": 25051,
+    "tables": 9,
+    "expected_unsupported": [
+      {
+        "table": "sales",
+        "reason": "no_primary_key"
+      },
+      {
+        "table": "costs",
+        "reason": "no_primary_key"
       }
     ]
   },
@@ -715,17 +854,7 @@
     "url": "https://cdn.jsdelivr.net/gh/devrimgunduz/pagila@master/pagila-schema.sql",
     "project": "pagila (PostgreSQL sample DVD rental database)",
     "license": "BSD-3-Clause (pagila project)",
-    "sha256": "071ee940a73c8f4fad2997185788065291607e2c55559e3747959e8275391536",
-    "bytes": 89841
-  },
-  {
-    "id": "flinkcdc_candidates",
-    "file": "flinkcdc_candidates.json",
-    "dialect": "multi",
-    "url": "https://github.com/apache/flink-cdc@53c2fb97 and https://github.com/apache/flink-cdc-connectors@bb7a7b8c src/test/resources/ddl",
-    "project": "Flink CDC / Flink CDC Connectors test resources (extracted by mac-ds-flash-v4-1)",
-    "license": "Apache-2.0",
-    "sha256": "7c794a80710cb065ec9fde85349b2e3c2a0c5bab743fefd4aa7fd9a6577891d8",
-    "bytes": 76300
+    "sha256": "d5558cd419c8d46bdc958064cb97f963d1ea793866414c025906ec15033512ed",
+    "bytes": 14
   }
 ]

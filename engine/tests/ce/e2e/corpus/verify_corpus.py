@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KINDS = {"schema", "value", "flow"}
+KINDS = {"schema", "value", "flow", "variant"}
 ROUTES = {"mysql2tidb", "pg2tidb", "mssql2tidb", "oracle2tidb", "tidb2pg", "tidb2mssql", "tidb2oracle"}
 
 
@@ -68,6 +68,14 @@ def main():
         raise SystemExit(f"summary says {summary['total_cases']} cases, catalogue has {len(seen)}")
     if len(seen) < 10000:
         raise SystemExit(f"catalogue only has {len(seen)} cases, expected >= 10000")
+    import csv
+    with (HERE / "matrix.csv").open(newline="") as handle:
+        rows = list(csv.reader(handle))
+    if len(rows) - 1 != len(seen):
+        raise SystemExit(f"matrix.csv has {len(rows) - 1} rows, catalogue has {len(seen)}")
+    matrix_ids = {row[0] for row in rows[1:]}
+    if matrix_ids != seen:
+        raise SystemExit("matrix.csv case_id set differs from cases.jsonl")
     print(f"ok: {len(seen)} cases, {len(tables)} tables, kinds={kinds}")
 
 

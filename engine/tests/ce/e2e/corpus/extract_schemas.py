@@ -19,14 +19,41 @@ DDL_DIR = HERE / "ddl"
 CONSTRAINT_WORDS = (
     "NOT", "NULL", "DEFAULT", "PRIMARY", "AUTO_INCREMENT", "AUTOINCREMENT",
     "UNIQUE", "COMMENT", "REFERENCES", "ON", "COLLATE", "CONSTRAINT", "CHECK",
-    "GENERATED", "IDENTITY", "ENABLE", "ENFORCED",
+    "GENERATED", "IDENTITY", "ENABLE", "ENFORCED", "ROWGUIDCOL", "SPARSE",
+    "FILESTREAM", "PERSISTED", "MASKED", "ENCRYPTED", "COLUMN_SET",
 )
+
+TYPE_ARGS = re.compile(r"\(([^)]*)\)")
+
+TYPE_ALIAS_RE = re.compile(
+    r"CREATE\s+TYPE\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?\s+FROM\s+([\w\[\]]+(?:\s*\([^)]*\))?)", re.I)
+
+
+def type_aliases(text: str):
+    aliases = {}
+    for m in TYPE_ALIAS_RE.finditer(text):
+        aliases[m.group(1).lower()] = m.group(2)
+    return aliases
+
+
+def resolve_aliases(columns, aliases):
+    for col in columns:
+        base = col["sql_type"].split("(")[0].strip().strip('[]"`').lower()
+        if base in aliases:
+            rest = col["sql_type"][len(base):]
+            # keep any precision/scale suffix from the column declaration if present
+            resolved = aliases[base]
+            if not TYPE_ARGS.search(resolved) and TYPE_ARGS.search(col["sql_type"]):
+                resolved = resolved + col["sql_type"][col["sql_type"].index("("):]
+            col["sql_type"] = resolved
+            col["family"] = type_family(resolved)
 
 
 def strip_sql_comments(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     text = re.sub(r"(?m)--[^\n]*", " ", text)
     text = re.sub(r"(?m)^\s*#[^\n]*", " ", text)
+    text = re.sub(r"(?im)^\s*rem\b[^\n]*", " ", text)
     return text
 
 
@@ -151,6 +178,8 @@ def parse_column(item: str):
             break
         type_tokens.append(tok)
     sqltype = " ".join(type_tokens).rstrip(",").strip()
+    if sqltype.upper() == "AS" or sqltype.upper().startswith("AS "):
+        return None  # computed column: derived, not stored
     upper = rest.upper()
     nullable = "NOT NULL" not in upper
     default = None
@@ -236,10 +265,10 @@ def apply_alters(text: str, tables: dict, source_id: str):
         for table in tables.values():
             if table["table"].lower() != name.lower() or table["source_id"] != source_id:
                 continue
-            pm = re.search(r"ADD\s+(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY(?:\s+(?:NON)?CLUSTERED)?\s*\(([^)]*)\)", body, re.I)
+            pm = re.search(r"ADD\s*\(?\s*(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY(?:\s+(?:NON)?CLUSTERED)?\s*\(([^)]*)\)", body, re.I)
             if pm and not table["primary_key"]:
                 table["primary_key"] = [clean_ident(c) for c in pm.group(1).split(",") if c.strip()]
-            um = re.search(r"ADD\s+(?:CONSTRAINT\s+\S+\s+)?UNIQUE\s*(?:KEY)?\s*\(([^)]*)\)", body, re.I)
+            um = re.search(r"ADD\s*\(?\s*(?:CONSTRAINT\s+\S+\s+)?UNIQUE\s*(?:KEY)?\s*\(([^)]*)\)", body, re.I)
             if um:
                 cols = [clean_ident(c) for c in um.group(1).split(",") if c.strip()]
                 if cols not in table["unique_keys"]:
@@ -266,14 +295,20 @@ def main():
     by_file = {s["file"]: s for s in sources if "file" in s}
     tables = []
     seen = set()
-    for path in sorted(DDL_DIR.glob("*")):
+    parse_paths = sorted(list(DDL_DIR.glob("*/*")) + list(DDL_DIR.glob("chinook_pg.sql")))
+    for path in parse_paths:
         if path.suffix not in (".sql", ".php", ".ddl"):
             continue
         text = path.read_text(errors="ignore")
         if path.suffix == ".php":
             text = strip_php_noise(text)
         text = strip_sql_comments(text)
-        meta = by_file.get(path.name, {"id": path.stem, "dialect": "unknown"})
+        meta = {}
+        if (path.parent / "SOURCE.json").exists():
+            meta = json.loads((path.parent / "SOURCE.json").read_text())
+        else:
+            meta = by_file.get(path.name, {"id": path.stem, "dialect": "unknown"})
+        aliases = type_aliases(text)
         dialect = meta.get("dialect", "unknown")
         count = 0
         for head, body in find_create_tables(text):
@@ -289,6 +324,7 @@ def main():
             seen.add(key)
             for col in columns:
                 col["family"] = type_family(col["sql_type"])
+            resolve_aliases(columns, aliases)
             tables.append({
                 "source_id": meta.get("id", path.stem),
                 "dialect": dialect,
@@ -314,6 +350,7 @@ def main():
             stem = Path(cand["source_path"]).stem
             repo_short = "connectors" if cand["repo"].endswith("connectors") else "cdc"
             source_id = f"flinkcdc_{cand['dialect']}_{repo_short}_{stem}"
+            aliases = {}
             meta = {
                 "id": source_id,
                 "dialect": cand["dialect"],
@@ -333,6 +370,7 @@ def main():
                 seen.add(key)
                 for col in columns:
                     col["family"] = type_family(col["sql_type"])
+                resolve_aliases(columns, aliases)
                 tables.append({
                     "source_id": source_id,
                     "dialect": meta["dialect"],
@@ -349,7 +387,8 @@ def main():
                 count += 1
             if count:
                 print(f"flinkcdc {cand['dialect']:9s} {stem:34s} tables={count}", file=sys.stderr)
-    for path in sorted(DDL_DIR.glob("*")):
+    paths = sorted(list(DDL_DIR.glob("*/*")) + list(DDL_DIR.glob("chinook_pg.sql")))
+    for path in paths:
         if path.suffix not in (".sql", ".php", ".ddl"):
             continue
         text = path.read_text(errors="ignore")
@@ -357,7 +396,10 @@ def main():
             text = strip_php_noise(text)
         text = strip_sql_comments(text)
         texts.append(text)
-        apply_alters(text, {(t["source_id"], t["table"]): t for t in tables}, by_file.get(path.name, {}).get("id", path.stem))
+        meta = {}
+        if (path.parent / "SOURCE.json").exists():
+            meta = json.loads((path.parent / "SOURCE.json").read_text())
+        apply_alters(text, {(t["source_id"], t["table"]): t for t in tables}, meta.get("id", path.parent.name if path.parent != DDL_DIR else path.stem))
     children = partition_children(texts)
     tables = [t for t in tables if not (t["table"].lower() in children and any(o["table"].lower() == t["table"].lower().rsplit("_p", 1)[0] for o in tables))]
     out = HERE / "schemas.json"

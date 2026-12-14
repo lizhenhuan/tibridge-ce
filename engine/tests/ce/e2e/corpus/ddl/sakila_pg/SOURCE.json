@@ -1,0 +1,8 @@
+{
+  "id": "sakila_pg",
+  "dialect": "postgres",
+  "project": "sakila for PostgreSQL, jOOQ mirror",
+  "license": "BSD-3-Clause (Oracle sakila sample database)",
+  "url": "https://raw.githubusercontent.com/jOOQ/sakila/main/postgres-sakila-db/postgres-sakila-schema.sql",
+  "sha256": "eaa8cfc2fd358e70617d31ed3638196982944749929f02e90b980457855bfa48"
+}

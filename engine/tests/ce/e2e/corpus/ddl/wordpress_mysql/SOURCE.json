@@ -1,0 +1,8 @@
+{
+  "id": "wordpress_mysql",
+  "dialect": "mysql",
+  "project": "WordPress core schema (wp-admin/includes/schema.php)",
+  "license": "GPL-2.0-or-later",
+  "url": "https://cdn.jsdelivr.net/gh/WordPress/WordPress@master/wp-admin/includes/schema.php",
+  "sha256": "777dada6fcb9e2b6e17c9084216e6e7349a1aa3cf14875b313407d975f68f907"
+}

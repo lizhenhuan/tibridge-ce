@@ -1,0 +1,8 @@
+{
+  "id": "northwind_mssql",
+  "dialect": "mssql",
+  "project": "Northwind sample database (Microsoft sql-server-samples)",
+  "license": "MIT",
+  "url": "https://cdn.jsdelivr.net/gh/microsoft/sql-server-samples@master/samples/databases/northwind-pubs/instnwnd.sql",
+  "sha256": "3cc62b3fca6d244a47dbde698b809331e4f85988a0685b2b370717d431e94871"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "chinook_mysql",
+  "dialect": "mysql",
+  "project": "Chinook sample database",
+  "license": "MIT",
+  "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_MySql.sql",
+  "sha256": "68768623bac1fe6f92c317235735c706a54a28cc76ab175c194e99f994dadbd6"
+}

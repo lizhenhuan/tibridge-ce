@@ -1,0 +1,8 @@
+{
+  "id": "chinook_mssql",
+  "dialect": "mssql",
+  "project": "Chinook sample database",
+  "license": "MIT",
+  "url": "https://raw.githubusercontent.com/lerocha/chinook-database/master/ChinookDatabase/DataSources/Chinook_SqlServer.sql",
+  "sha256": "5ea75c9e925ead917d3fabea6ed3cc8c1ff1d036b61e915c94631aafa2b0802b"
+}
