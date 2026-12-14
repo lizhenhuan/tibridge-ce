@@ -63,7 +63,7 @@ func TestSmokeTargetDisconnect(t *testing.T) {
 		t.Fatalf("MySQL did not accept connections: %v", err)
 	}
 
-	source, err := project.PostgresPort(ctx, pgPort, "ce")
+	source, err := project.PostgresPort(ctx, pgPort, labPostgresDatabase)
 	if err != nil {
 		t.Fatalf("connect PostgreSQL: %v", err)
 	}

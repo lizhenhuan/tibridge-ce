@@ -32,6 +32,11 @@ type Compose struct {
 // share the same file; profiles select the services.
 const composeOrdinaryTables = "../ordinary-tables/compose.yaml"
 
+// labPostgresDatabase is the database the lab PostgreSQL service creates. It
+// must match POSTGRES_DB in compose.yaml; keeping it in one place stops the
+// two from drifting apart.
+const labPostgresDatabase = "ce"
+
 // RequireCompose skips unless the lab is configured and returns the project.
 func RequireCompose(t *testing.T) *Compose {
 	t.Helper()
@@ -482,7 +487,7 @@ func startPostgresApplier(ctx context.Context, lab *Compose, address, schema, ap
 	sinkURI := fmt.Sprintf("mysql://root:%s@127.0.0.1:%s/?time-zone=UTC", lab.password, mysqlPort)
 	command := exec.CommandContext(ctx, binary, "postgres", "sync",
 		"--pg-address", address,
-		"--pg-database", "ce",
+		"--pg-database", labPostgresDatabase,
 		"--pg-user", "postgres",
 		"--pg-password-file", passwordFile,
 		"--pg-sslmode", "disable",
@@ -612,7 +617,7 @@ func buildDialectCommand(ctx context.Context, lab *Compose, spec DialectSpec) (*
 	case "pg":
 		database := spec.SourceDatabase
 		if database == "" {
-			database = "ce"
+			database = labPostgresDatabase
 		}
 		args = []string{"postgres", "sync",
 			"--pg-address", "127.0.0.1:" + spec.SourcePort,

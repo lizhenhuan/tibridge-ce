@@ -108,7 +108,13 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	}
 	defer target.Close()
 
-	schema := uniqueName("smoke_" + strings.ReplaceAll(route.name, "-", "_"))
+	// Oracle identifiers are limited to 30 bytes; the full route name plus a
+	// nanosecond suffix would exceed that, so keep a short unique prefix.
+	prefix := "smoke_" + strings.ReplaceAll(route.name, "-", "_")
+	if route.source == "oracle" {
+		prefix = "smoke_ora"
+	}
+	schema := uniqueName(prefix)
 	tgtOrders := quoteIdent(schema) + ".orders"
 	tgtName := schema + ".orders"
 	srcName := schema + ".orders"
@@ -131,7 +137,7 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 			t.Fatalf("seed source: %v", err)
 		}
 	case "pg":
-		sourceDB, err = lab.PostgresPort(ctx, sourcePort, "ce")
+		sourceDB, err = lab.PostgresPort(ctx, sourcePort, labPostgresDatabase)
 		if err != nil {
 			t.Fatalf("connect source: %v", err)
 		}
@@ -167,7 +173,7 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
 		Source:         route.source,
 		SourcePort:     sourcePort,
-		SourceDatabase: "ce",
+		SourceDatabase: labPostgresDatabase,
 		Target:         route.target,
 		TargetPort:     targetPort,
 		TargetPassword: targetPassword,
