@@ -147,7 +147,27 @@ gofmt -l                                                 # 干净
 - **风险**：非 Agent 原因的 22832/22836 会多等约 60s 才失败。日志逐次记录原始错误，可快速判断；若认为过慢，可把这两类号单独缩短上限。
 - **回滚**：分支只改 `mssqlcdc` 的启用路径与错误分类，回滚即恢复单次执行行为。
 
-## 8. 合并建议
+## 8. 与 main 上 `ca823e2` 的关系（PR 描述请保留）
+
+main 已有一个标题相近的提交 `ca823e2 Fix SQL Server CDC startup waits and capture job diagnostics`，也改动了 `addcol.go` / `setup.go`，但它**不含任何 `14258` 处理**：
+
+| commit | 修的是 | 触发点 |
+| --- | --- | --- |
+| `ca823e2`（已在 main） | **最小 LSN 未就绪**时的等待 | `capture_readiness.go`，`fn_cdc_get_min_lsn` 返回 NULL |
+| 本分支（`420e5db`） | **Agent 启动竞态** | `sp_cdc_enable_table` 返回 `14258` |
+
+两者互补：一个处理「读取端位点未就绪」，一个处理「创建端实例启用竞态」，改同一批文件但针对不同失败点。
+
+本修复覆盖两条启用路径（均已核对）：
+
+```
+setup.go:213   if err := execCDCEnable(ctx, db, stmt, args...); err != nil {
+addcol.go:153  if err := execCDCEnable(ctx, cfg.DB, `EXEC sys.sp_cdc_enable_table ...`)
+```
+
+`addcol.go` 对应 `ALTER TABLE ... ADD COLUMN` 后新建 capture instance 的路径，同样会撞 14258；漏掉它只是半个修复。
+
+## 9. 合并建议
 
 - 分支：`fix/mssql-cdc-enable-retry`，基于 `c26ed69`；
 - 2 个 commit、5 个文件、+237 / −2，业务改动集中在 `mssqlcdc`；
