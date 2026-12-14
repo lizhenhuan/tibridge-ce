@@ -21,8 +21,9 @@ TiBridge CE 是 MySQL / Oracle / SQL Server / PostgreSQL / TiDB 之间的结构�
 │   反向 3 条：TiDB → PostgreSQL / SQL Server / Oracle         │
 │   故障面：强杀续跑、快照切点未提交事务、日志轮转、DDL 演进    │
 ├─────────────────────────────────────────────────────────────┤
-│ 第 2 层：数据驱动矩阵（324 用例）                            │
+│ 第 2 层：数据驱动矩阵（324 用例）+ 生成式合同（10,354 用例） │
 │   类型矩阵 228 · 表结构矩阵 20 · 反向矩阵 76                 │
+│   公开语料 236+ 表 → 10,354 条 runner contract + 24 专项变体 │
 ├─────────────────────────────────────────────────────────────┤
 │ 第 1 层：单元测试                                            │
 │   Engine 60 包 · Web 后端 5 包 · 前端 442 用例               │
@@ -135,6 +136,21 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 - **标识符约束**：Oracle 30 字节限制使用 `ora_<8hex>` 短名；并行子测试用 `crypto/rand` 避免碰撞。
 - **报告落盘**：每个场景写 `<results>/<name>.json`，含退出码、源/目标版本、二进制 SHA256、逐行比对摘要。
 
+### 5.5 生成式端到端用例（公开表结构语料 + 外部 contract）
+
+`engine/tests/ce/e2e/corpus/` 把「表结构语料」与「执行器」分离：语料侧只产出 JSON 清单，执行器不因新增用例而改代码。
+
+- **语料来源**（均带 license/url/sha256，见 `sources.json`）：Chinook、Sakila、Pagila、Northwind、Employees、WordPress、AdventureWorks、MediaWiki、Oracle HR/OE/SH/CO，以及 apache/flink-cdc 的测试 DDL（Apache-2.0）。AdventureWorks 等仅选 permissive 许可；无主键/保留字/无 TiDB 映射的表在 `expected_unsupported` 中标注原因，不静默跳过。
+- **规模口径**：236+ 表 / 1,692+ 列 / 47 源；`matrix.csv` 75,142 条目录；可执行正向 contract **10,354 条**（mysql 4,034 / mssql 3,270 / oracle 1,940 / pg 1,110）；另有 `all-forward-with-crash-ddl.json.gz` 10,378 条（含 24 条 crash/DDL 专项）。`verify_corpus.py` 校验 case_id 唯一、必需字段齐全、且都在目录内。
+- **contract 字段**：`case_id/source/target/table/source_ddl/target_ddl/setup_sql/incremental_sql/probe_query/probe_expect/query/columns/expected_rows`；专项扩展 `kill_after_rows`、`ddl_after_snapshot`、`ddl_expect_stop`、`pre_ddl_query/pre_ddl_columns`。`expected_rows=0` 表示真实空快照。
+- **执行器 `matrix_external_test.go`**（`TIBRIDGE_E2E_CASES=<json>` 开启）：
+  - 容器只起一次，每 case 独立 DB/schema（mssql 单库多 schema；oracle 每 case 独立 PDB owner），结束后清理 capture instance / CDC / 用户 / 库；
+  - 四源统一走 `cdc-source <dialect> sync` 到真实 TiDB，`waitRows` 等快照、`waitUntil` 等增量探针，最后逐行 `AssertConsistent`（oracle 无 Go 客户端，走 `oracle sync-cmp`）；
+  - `kill_after_rows`：快照达到行数后 SIGKILL，再用同名 applier 从 checkpoint 续跑，最终逐行比对证明不丢不重；
+  - `ddl_after_snapshot` + `ddl_expect_stop`：源端加列后断言 capture 明确停采（`schema_drift=block`），并用 `pre_ddl_query` 校验 DDL 前的行未被静默改坏；
+  - 每 case 写 `result.json`，每批写 `summary.json`/`summary.csv`（case_id/source/result/duration/error）。
+- **运行**：`cd engine/tests/ce/e2e/corpus && ./run-corpus.sh --limit 1000`；`--file all-forward.json.gz`、`--source`、`--kind`、`--results` 用于分批。
+
 ## 6. 构建接入与 CI
 
 - `make test-web`：`go test ./... -count=1`（不再有 `-run` 白名单）。
@@ -150,6 +166,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 | 后端 `go test -short ./...` | **5 包全 ok** |
 | Engine `go test -short ./pkg/...` | **60 包全 ok** |
 | 矩阵自检 | 3 源 / 60 类型 / 324 用例 |
+| 生成式语料自检 | **75,142** 目录 / **10,354** 可执行 contract / pilot **1,000**（待 231 实跑） |
 | 正向端到端 | **4/4 实库通过** |
 | 反向端到端 | **3/3 实库通过**（PG 35.7s、SQL Server 50.9s、Oracle 77.4s） |
 
@@ -162,7 +179,8 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 ## 9. 后续路线
 
-1. 反向 3 条已全部实库跑通；后续把矩阵执行器接到正反向路由，按 `case_id` 输出逐值差异；
+1. 反向 3 条已全部实库跑通；生成式 contract 目前覆盖正向 4 源，反向（TiDB→PG/MSSQL/Oracle）先用 76 条矩阵守住，后续按同一 contract 扩到万级；
+2. 生成式 10,354 条在 231 上分批执行，按 `summary.csv` 的 `case_id` 归因到生成器或产品；oracle 采用每 case 独立 PDB 用户 + LogMiner，耗时单独排期；
 3. `test-engine` 收敛到 `./...`，并补齐剩余的集成用例隔离；
 4. 把实库矩阵纳入夜间 CI（231 或专用 runner）。
 
@@ -170,7 +188,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 **PR 基线是上游 `main` 与 fork `main` 共同的 HEAD `c26ed69`（作者 fuyue，内容是 MySQL 5.7 一致性快照与 resync 修复）。** 两条 main 都已包含该提交，因此 PR 范围是 `c26ed69..HEAD`，可以直接向上游 `motease/tibridge-ce` 提交。
 
-- `c26ed69..HEAD`：**34 个 commit，111 个文件，+18603 / −11**（以 `git diff --stat c26ed69..HEAD` 为准）；
+- `c26ed69..HEAD`：**47 个 commit，159 个文件，+215,049 / −11**（以 `git diff --stat c26ed69..HEAD` 为准）；其中绝大部分是生成式语料（`cases.jsonl.gz`、`matrix.csv`、`all-forward*.json.gz`、公开 DDL），代码与文档比例很小；
 - 其中**业务源码只有 1 处**：`web/frontend/src/components/SyncPanel.vue` 12 行（见 10.1），其余为测试、Makefile、文档；
 - `c26ed69` 本身是**已在 main 上的产品提交**，不属于本 PR 的改动；
 - 服务端产品修复拆在独立分支 `fix/mssql-cdc-enable-retry`（SQL Server CDC 14258 重试）。
