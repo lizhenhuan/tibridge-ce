@@ -31,9 +31,13 @@ type externalMatrixCase struct {
 	IncrementalSQL []string `json:"incremental_sql"`
 	ProbeQuery     string   `json:"probe_query"`
 	ProbeExpect    string   `json:"probe_expect"`
-	Query          string   `json:"query"`
-	Columns        int      `json:"columns"`
-	ExpectedRows   int      `json:"expected_rows"`
+	// SourceQuery, when set, is the source-dialect query used to snapshot the
+	// source; Query stays valid on the TiDB target. It carries expressions such
+	// as SQL Server CONVERT(varchar(23), col, 121) that cannot run on TiDB.
+	SourceQuery  string `json:"source_query,omitempty"`
+	Query        string `json:"query"`
+	Columns      int    `json:"columns"`
+	ExpectedRows int    `json:"expected_rows"`
 	// KillAfterRows makes the runner SIGKILL the applier once the target holds
 	// at least this many rows of the snapshot, then restart it from its
 	// checkpoint. It emulates a crash during the initial snapshot.
@@ -486,7 +490,11 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		return nil
 	}
 
-	src, err := Snapshot(ctx, source, sourceReplace(c.Query), c.Columns)
+	sourceQuery := c.Query
+	if c.SourceQuery != "" {
+		sourceQuery = c.SourceQuery
+	}
+	src, err := Snapshot(ctx, source, sourceReplace(sourceQuery), c.Columns)
 	if err != nil {
 		return fmt.Errorf("snapshot source: %w", err)
 	}
