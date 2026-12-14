@@ -167,10 +167,13 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 3. `test-engine` 收敛到 `./...`，并补齐剩余的集成用例隔离；
 4. 把实库矩阵纳入夜间 CI（231 或专用 runner）。
 
-## 10. 变更清单
+## 10. 变更清单与 PR 基线
 
-- 26 个 commit，110 个文件，+19,000 行左右（以 `git diff --stat c26ed69..HEAD` 为准）；
+**PR 基线是 fork 当前 `main`（`c26ed69`，作者 fuyue，内容是 MySQL 5.7 一致性快照与 resync 修复）。** 本分支直接基于该提交，因此 PR 范围应是 `c26ed69..HEAD`（相对 main），而不是更早的 `841ef4b`。
+
+- `c26ed69..HEAD`：**31 个 commit，112 个文件，+18783 / −11**；
 - 其中**业务源码只有 1 处**：`web/frontend/src/components/SyncPanel.vue` 12 行（见 10.1），其余为测试、Makefile、文档；
+- `c26ed69` 本身是**已在 main 上的产品提交**，不属于本 PR 的改动；
 - 服务端产品修复拆在独立分支 `fix/mssql-cdc-enable-retry`（SQL Server CDC 14258 重试）。
 
 ### 10.1 附带的前端时序修复
