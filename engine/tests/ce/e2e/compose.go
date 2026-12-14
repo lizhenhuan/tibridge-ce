@@ -87,6 +87,25 @@ func (c *Compose) Run(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+// RunStdin runs a compose subcommand with stdin attached, for tools such as
+// sqlplus that read their script from standard input.
+func (c *Compose) RunStdin(ctx context.Context, input string, args ...string) (string, error) {
+	c.t.Helper()
+	command := append([]string{"compose", "-p", c.project, "-f", c.file}, args...)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", command...)
+	cmd.Env = append(os.Environ(), envPassword+"="+c.password)
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, c.redact(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
 func (c *Compose) redact(message string) string {
 	if c.password == "" {
 		return message
