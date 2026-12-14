@@ -88,11 +88,13 @@ func (c *Compose) Run(ctx context.Context, args ...string) (string, error) {
 }
 
 // RunStdin runs a compose subcommand with stdin attached, for tools such as
-// sqlplus that read their script from standard input.
-func (c *Compose) RunStdin(ctx context.Context, input string, args ...string) (string, error) {
+// sqlplus that read their script from standard input. The caller passes the
+// timeout because instance preparation (shutdown/startup mount) can outlast a
+// plain query.
+func (c *Compose) RunStdin(ctx context.Context, timeout time.Duration, input string, args ...string) (string, error) {
 	c.t.Helper()
 	command := append([]string{"compose", "-p", c.project, "-f", c.file}, args...)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", command...)
 	cmd.Env = append(os.Environ(), envPassword+"="+c.password)

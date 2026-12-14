@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -51,11 +53,12 @@ func TestOracleToTiDBRoute(t *testing.T) {
 	}
 
 	// Short identifiers: Oracle caps identifiers at 30 bytes, and C##<owner>
-	// must fit too.
-	schema := fmt.Sprintf("ora_%08x", uint32(time.Now().UnixNano()))
+	// must fit too. Random bytes keep parallel subtests from colliding, which a
+	// truncated nanosecond could in theory.
+	schema := "ora_" + randomHex(4)
 	owner := strings.ToUpper(schema)
 	user := "C##" + owner
-	capturePassword := fmt.Sprintf("%x", time.Now().UnixNano())
+	capturePassword := randomHex(8)
 
 	oracleSQL := func(pdb bool, stmt string) (string, error) {
 		script := "whenever oserror exit failure\nwhenever sqlerror exit failure rollback\n" +
@@ -64,7 +67,7 @@ func TestOracleToTiDBRoute(t *testing.T) {
 			script += "alter session set container=FREEPDB1;\n"
 		}
 		script += stmt + "\nexit\n"
-		return project.RunStdin(ctx, script, "exec", "-T", "oracle", "sqlplus", "-s", "/ as sysdba")
+		return project.RunStdin(ctx, 10*time.Minute, script, "exec", "-T", "oracle", "sqlplus", "-s", "/ as sysdba")
 	}
 	oracleMust := func(pdb bool, stmt string) string {
 		t.Helper()
@@ -168,7 +171,11 @@ commit;`, owner, owner, owner, owner))
 		if time.Now().After(deadline) {
 			t.Fatalf("oracle snapshot did not land; log %s", logPath)
 		}
-		time.Sleep(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("oracle snapshot wait: %v", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
 	}
 
 	oracleMust(true, fmt.Sprintf("update %s.ORDERS set note='updated' where id=1;\n"+
@@ -222,4 +229,14 @@ commit;`, owner, owner, owner, owner))
 		t.Fatalf("write report: %v", err)
 	}
 	t.Logf("oracle->tidb route passed; report %s", filepath.Join(results, "result.json"))
+}
+
+// randomHex returns n random bytes as hex, so identifiers of parallel subtests
+// stay unique without relying on a truncated clock.
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
 }

@@ -30,11 +30,11 @@ Python 的 `smoke.py` 证明了「同步能跑完」：等行数、杀进程、�
 
 ### 冒烟（需要 lab，按路由参数化）
 
-> **当前实现状态（重要）**：以下路由表是**目标覆盖**。已接线并实库验证：`mysql-tidb`、`postgres-tidb`（源方言 + 真实 TiDB 4000 sink，并断言 `SELECT VERSION()` 为 TiDB）。`oracle-tidb`、`mssql-tidb` 的源方言 fixture 尚未接线，`runSmokeRoute` 对二者显式 `t.Skipf`（不留假绿）。`Compose.Up` 已改为协议级就绪，不依赖 `docker compose --wait`。
+> **当前实现状态（重要）**：以下路由表是**目标覆盖**。已接线并实库验证：`mysql-tidb`、`postgres-tidb`、`mssql-tidb`、`oracle-tidb`（源方言 + 真实 TiDB 4000 sink，并断言 `SELECT VERSION()` 为 TiDB）。4/4 正向路由实库全绿。`Compose.Up` 已改为协议级就绪，不依赖 `docker compose --wait`。
 
 | 文件 | 移植自 | 覆盖 |
 | --- | --- | --- |
-| `smoke_ordinary_test.go` | `ordinary-tables/smoke.py` | 目标：5 条路由（MySQL→TiDB、PG→MySQL、PG→TiDB、Oracle→TiDB、SQL Server→TiDB）：1024 行基线 + DML + 逐行一致（**MySQL→TiDB、PG→TiDB 已实库验证；Oracle/MSSQL 待接线**） |
+| `smoke_ordinary_test.go` | `ordinary-tables/smoke.py` | 目标：5 条路由（MySQL→TiDB、PG→MySQL、PG→TiDB、Oracle→TiDB、SQL Server→TiDB）：1024 行基线 + DML + 逐行一致（**MySQL/PG/MSSQL/Oracle→TiDB 四条均实库验证**） |
 | `smoke_tidb_source_test.go` | `tidb-source/smoke.py` | TiDB 作源 → MySQL sink：全量 + 增量 + 逐行一致 |
 | `smoke_tls_disconnect_test.go` | `ordinary-tables/pg_mysql_network_tls.py` | 目标断连：断连期间检查点/目标行不得移动，恢复后**同一进程**追平 |
 | `smoke_web_test.go` | `web/tests/ce/mysql_tidb_smoke.py` | Web 全生命周期：建任务、全量、增量、暂停/恢复、漂移检测、修复、复验 |
@@ -103,6 +103,6 @@ docker compose -p "$project" -f tests/ce/ordinary-tables/compose.yaml --profile 
 
 - **编译验证**：已在完整 Go 1.26.8 上执行 `go vet -tags tibridge_ce ./tests/ce/e2e`（零输出、exit 0）与 `go test -tags tibridge_ce ./tests/ce/e2e -run TestAssert`（10/10 通过）。注意 `/usr/local/go` 可能是残缺安装，请用完整工具链（如 `/opt/go1.26.8`）。
 - **容器内 `localhost` 解析**：部分容器 `/etc/hosts` 为空或只有 `::1 localhost`，`localhost` 会被解析到连不上的 IPv6 地址，导致 `docker compose` / Vite 等挂死；先确认 `getent hosts localhost` 同时有 `127.0.0.1 localhost`，没有就补上。
-- `smoke_ordinary_test.go` 的 Oracle / SQL Server 路由**尚未实现**：本套只带 MySQL 协议客户端，这两条路由会以 `t.Skip` 明确跳过。启用前需补 `godror` / `mssql` 驱动与方言化的 fixture 建表。
+- `smoke_ordinary_test.go` 的 Oracle / SQL Server 路由已通过 `compose exec`（sqlplus / sqlcmd）建 fixture，不依赖 godror/cgo；Oracle 的行级核对走 `cdc-source oracle sync-cmp`（exit 0 = 源目标逐行相同）。
 - `smoke_tls_disconnect_test.go` 只移植了断连一半；`verify-full` 证书拒绝需要 openssl 夹具，报告中以 `tls_gap` 字段显式记录，未静默丢弃。
 - `smoke_web_test.go` 依赖 Web 二进制的环境变量名（`DBNGINX_WEB_TICDC_BINARY` / `DBNGINX_WEB_TICDC_DATA_DIR` / `INITIAL_ADMIN_*`）与 `deploy/docker/docker-compose.yaml` 一致；若改名需同步。
