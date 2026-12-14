@@ -47,14 +47,14 @@ test tables without one are kept on purpose as "must be rejected" shapes.
 
 ## Case catalogue (v1)
 
-**75,142 cases** across 7 wired routes (`mysql2tidb`, `pg2tidb`,
+**78,030 cases** across 7 wired routes (`mysql2tidb`, `pg2tidb`,
 `mssql2tidb`, `oracle2tidb`, `tidb2pg`, `tidb2mssql`, `tidb2oracle`).
 
 | kind | count | what it executes |
 | --- | ---: | --- |
 | `schema` | 1,444 | create the corpus table on the source, snapshot + incremental insert, compare structure and rows |
 | `value` | 49,150 | write one boundary literal (`zero`, `min`, `max`, `negative`, `null`, `empty`, `unicode_cjk`, `emoji`, `long`, `epoch`, `far_future`, ...) into one column, sync, compare |
-| `flow` | 17,328 | ordered operation sequences: snapshot+insert, update, delete, truncate/refill, duplicate-PK reject, null roundtrip, DDL add column (default/nullable), restart+resume |
+| `flow` | 20,216 | ordered operation sequences: snapshot+insert, update, delete, truncate/refill, duplicate-PK reject, null roundtrip, DDL add column (default/nullable), restart+resume |
 | `variant` | 7,220 | scale/operation variants per table x route: `empty_then_insert` (0 rows), `rows10_snapshot_incr` (10 rows + INSERT/UPDATE/DELETE), `boundary_nulls` (boundaries + NULL), `crash_resume` (SIGKILL + resume), `precreated_target` (target table pre-created) |
 
 | priority | count | meaning |
@@ -92,10 +92,10 @@ python3 export_runner_cases.py --out all-forward.json --all  # every eligible fo
 
 `matrix.csv` lists every catalogue case (`case_id, kind, priority, route,
 direction, source, target, table, column, variant, scale_rows, operations,
-runner_contract`) — 75,142 rows.
+runner_contract`) — 78,030 rows.
 
-`all-forward-with-crash-ddl.json.gz` is the union of the two above: **10,378**
-cases (10,354 forward + 24 crash_resume/ddl_add_column), the one-file input for
+`all-forward-with-crash-ddl.json.gz` is the union of the two above: **10,302**
+cases (10,278 forward + 24 crash_resume/ddl_add_column), the one-file input for
 a full run (`python3 export_runner_cases.py --out all-forward-with-crash-ddl.json --all --extra-variants --max-extra-tables 12 && gzip -9 -k -f all-forward-with-crash-ddl.json`).
 
 `run-corpus.sh` runs a subset on the compose lab (one lab for the whole batch):
@@ -106,15 +106,15 @@ a full run (`python3 export_runner_cases.py --out all-forward-with-crash-ddl.jso
 ```
 
 `pilot-1000.json.gz` holds the first 1,000 cases (deterministic selection by
-sha256 of `case_id`). Exportable forward cases: mysql 4,034 / pg 1,110 /
-mssql 3,270 / oracle 1,940 (**10,354**). The runner currently executes mysql and pg sources into
+sha256 of `case_id`). Exportable forward cases (v7d): mysql 3,668 / pg 1,161 /
+mssql 3,426 / oracle 2,023 (**10,278**). The runner currently executes mysql and pg sources into
 TiDB; mssql/oracle rows are emitted so the pilot mix is reviewable and are
 skipped by the runner (`source ... is not wired into the external runner yet`).
 Tables that the runner export cannot express are **not** dropped silently:
 `sources.json` lists them per source under `expected_unsupported` with a reason
 (`no_primary_key`, `reserved_identifier`, `invalid_identifier`,
 `no_tidb_mapping:<column>:<type>`, `dialect_not_in_runner_contract`;
-`annotate_sources.py` regenerates the list). Currently 85 tables are excluded:
+`annotate_sources.py` regenerates the list). Currently 92 tables are excluded:
 41 Flink no-PK shapes, reserved-word tables (`with`, WordPress variables),
 Spatial/ENUM vector columns, and TiDB-source/TiDB-target rows for routes the
 external runner does not wire yet. Re-run order: `extract_schemas.py` →
@@ -128,6 +128,10 @@ external runner does not wire yet. Re-run order: `extract_schemas.py` →
   the first member.
 - Unbounded `NUMBER`/`NUMERIC` map to `BIGINT` and receive integer literals
   (text comparison stays identical between Oracle/PG and TiDB).
+- ENUM/SET tables are `expected_unsupported` (TiDB target enum labels fail the
+  applier's compatibility check); MSSQL `rowversion/timestamp` tables too.
+- Oracle source DDL/setup/incremental/query use unquoted lower-case identifiers
+  (Oracle folds to upper case; the same spelling resolves on TiDB).
 - MSSQL datetime columns target `DATETIME(3)` (`DATETIME(6)` for `datetime2`);
   T-SQL `datetime`/`uniqueidentifier` columns are synced but **excluded from the
   shared comparison query** because go-mssqldb returns them in a binary/driver

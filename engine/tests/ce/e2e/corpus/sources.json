@@ -147,7 +147,12 @@
     "sha256": "cfe3f89f7b21326c516ba65d253e35e795877e9bb60c388520d915f348403a9a",
     "bytes": 4193,
     "tables": 6,
-    "expected_unsupported": []
+    "expected_unsupported": [
+      {
+        "table": "employees",
+        "reason": "enum_set_unsupported"
+      }
+    ]
   },
   {
     "id": "flinkcdc_mysql_cdc_binlog_metadata_test",
@@ -174,7 +179,12 @@
     "license": "Apache-2.0",
     "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-oceanbase-cdc/src/test/resources/ddl/mysql/column_type_test.sql",
     "tables": 3,
-    "expected_unsupported": []
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "enum_set_unsupported"
+      }
+    ]
   },
   {
     "id": "flinkcdc_mysql_cdc_column_type_test_mysql8",
@@ -186,11 +196,11 @@
     "expected_unsupported": [
       {
         "table": "full_types",
-        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+        "reason": "enum_set_unsupported"
       },
       {
         "table": "common_types",
-        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+        "reason": "enum_set_unsupported"
       }
     ]
   },
@@ -303,7 +313,7 @@
     "expected_unsupported": [
       {
         "table": "products",
-        "reason": "no_primary_key"
+        "reason": "enum_set_unsupported,no_primary_key"
       },
       {
         "table": "customers",
@@ -311,7 +321,7 @@
       },
       {
         "table": "products_source",
-        "reason": "no_primary_key"
+        "reason": "enum_set_unsupported,no_primary_key"
       },
       {
         "table": "products_sink",
@@ -345,7 +355,7 @@
       },
       {
         "table": "polardbx_full_types",
-        "reason": "invalid_identifier"
+        "reason": "enum_set_unsupported,invalid_identifier"
       }
     ]
   },
@@ -395,7 +405,7 @@
     "expected_unsupported": [
       {
         "table": "full_types",
-        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+        "reason": "enum_set_unsupported"
       }
     ]
   },
@@ -409,7 +419,7 @@
     "expected_unsupported": [
       {
         "table": "full_types",
-        "reason": "no_tidb_mapping:geometry_c:GEOMETRY"
+        "reason": "enum_set_unsupported"
       }
     ]
   },
@@ -702,8 +712,24 @@
         "reason": "no_primary_key"
       },
       {
+        "table": "categorylinks",
+        "reason": "enum_set_unsupported"
+      },
+      {
+        "table": "uploadstash",
+        "reason": "enum_set_unsupported"
+      },
+      {
+        "table": "filearchive",
+        "reason": "enum_set_unsupported"
+      },
+      {
         "table": "oldimage",
-        "reason": "no_primary_key"
+        "reason": "enum_set_unsupported,no_primary_key"
+      },
+      {
+        "table": "image",
+        "reason": "enum_set_unsupported"
       },
       {
         "table": "user",
@@ -799,7 +825,12 @@
     "sha256": "f2c41c3bf6d6c239941b4f98fb37afad21f6be12b82bf586202529a793ccc2ee",
     "bytes": 23088,
     "tables": 16,
-    "expected_unsupported": []
+    "expected_unsupported": [
+      {
+        "table": "film",
+        "reason": "enum_set_unsupported"
+      }
+    ]
   },
   {
     "id": "sakila_pg",

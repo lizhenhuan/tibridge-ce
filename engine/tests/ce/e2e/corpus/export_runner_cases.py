@@ -153,6 +153,10 @@ def sql_ident(dialect, name):
         return f'"{name}"'
     if dialect == "mssql":
         return f"[{name}]"
+    if dialect == "oracle":
+        # unquoted lower-case folds to upper case in Oracle; the same unquoted
+        # spelling resolves on TiDB, so the shared query works on both
+        return name
     return f'"{name}"'
 
 
@@ -436,6 +440,14 @@ def has_mssql_rowversion(table):
     return False
 
 
+def has_enum_set(table):
+    for col in table["columns"]:
+        base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+        if base in ("enum", "set"):
+            return True
+    return False
+
+
 def eligible(table):
     if table["dialect"] not in ("mysql", "postgres"):
         return False
@@ -443,7 +455,7 @@ def eligible(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
-    if has_mssql_rowversion(table):
+    if has_mssql_rowversion(table) or has_enum_set(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -480,7 +492,7 @@ def eligible_external(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
-    if has_mssql_rowversion(table):
+    if has_mssql_rowversion(table) or has_enum_set(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -492,6 +504,8 @@ def eligible_external(table):
 
 FLOW_OPS = {
     "insert_only": ["insert"],
+    "insert_delete": ["insert", "delete"],
+    "update_delete": ["update", "delete"],
     "update_all_rows": ["update"],
     "snapshot_bulk_insert": ["insert"],
     "snapshot_insert_update_delete": ["insert", "update", "delete"],
@@ -707,6 +721,22 @@ def export_table_cases(table, route_id, source):
                 inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
                 probe = f"SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows)}"
                 expect = "0"
+            elif opset == {"insert", "delete"}:
+                inc.append(row_values(table, dialect, rows + 1))
+                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}) + "
+                         f"(1 - (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows)}))")
+                expect = "2"
+            elif opset == {"update", "delete"}:
+                upd = pick_update(rows + 7)
+                if upd is None:
+                    return
+                col, newval = upd
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+                inc.append(f"DELETE FROM {table_q} WHERE {sql_ident(dialect, pk0)} = {pk_value(rows)}")
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], newval)}) + "
+                         f"(1 - (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows)}))")
+                expect = "2"
             elif opset == {"insert", "update", "delete"}:
                 upd = pick_update(rows + 7)
                 if upd is None:

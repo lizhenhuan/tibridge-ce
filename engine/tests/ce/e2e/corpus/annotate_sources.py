@@ -38,6 +38,9 @@ def reasons_for(table):
     if ex.has_mssql_rowversion(table):
         reasons.append("mssql_rowversion_unsupported")
         return sorted(set(reasons))
+    if ex.has_enum_set(table):
+        reasons.append("enum_set_unsupported")
+        return sorted(set(reasons))
     ok = ex.eligible(table) if dialect in ("mysql", "postgres") else ex.eligible_external(norm)
     if not ok and not reasons:
         for col in norm["columns"]:

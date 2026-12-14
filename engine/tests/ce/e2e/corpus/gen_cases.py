@@ -61,6 +61,8 @@ FLOWS = [
     ("restart_resume", ["snapshot", "insert_batch", "restart_process", "insert_more", "compare"]),
     ("insert_only", ["snapshot", "insert_batch", "compare"]),
     ("update_all_rows", ["snapshot", "update_all_rows", "compare"]),
+    ("insert_delete", ["snapshot", "insert_batch", "delete_rows", "compare"]),
+    ("update_delete", ["snapshot", "update_rows", "delete_rows", "compare"]),
 ]
 FLOW_PRIORITY = {
     "snapshot_bulk_insert": "P0",

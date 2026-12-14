@@ -10,26 +10,26 @@
     "tidb2mssql",
     "tidb2oracle"
   ],
-  "total_cases": 75142,
+  "total_cases": 78030,
   "by_kind": {
     "schema": 1444,
     "value": 49150,
-    "flow": 17328,
+    "flow": 20216,
     "variant": 7220
   },
   "by_route": {
-    "mssql2tidb": 4774,
-    "mysql2tidb": 9023,
-    "oracle2tidb": 2736,
-    "pg2tidb": 1705,
-    "tidb2mssql": 18968,
-    "tidb2oracle": 18968,
-    "tidb2pg": 18968
+    "mssql2tidb": 4964,
+    "mysql2tidb": 9379,
+    "oracle2tidb": 2826,
+    "pg2tidb": 1773,
+    "tidb2mssql": 19696,
+    "tidb2oracle": 19696,
+    "tidb2pg": 19696
   },
   "by_priority": {
     "P0": 10108,
     "P1": 53482,
-    "P2": 11552
+    "P2": 14440
   },
   "sources": [
     "adventureworks_mssql",
