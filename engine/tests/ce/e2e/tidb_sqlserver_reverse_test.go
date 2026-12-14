@@ -45,6 +45,8 @@ func TestTiDBToSQLServerRoute(t *testing.T) {
 		_ = target.Down(context.Background())
 	}()
 
+	// up -d only starts containers; readiness for the PD/TiKV/TiDB stack is
+	// waited explicitly below (WaitTCP 44000 + TiDB ping).
 	if _, err := source.Run(ctx, "up", "-d", "pd", "tikv", "tidb"); err != nil {
 		t.Fatalf("start TiDB source cluster: %v", err)
 	}
@@ -69,8 +71,10 @@ func TestTiDBToSQLServerRoute(t *testing.T) {
 	}
 
 	schema := uniqueName("rev_ms")
+	// cdc --cluster-id accepts [A-Za-z0-9-]+ only (no underscore), so derive
+	// a hyphenated id from the schema.
 	clusterID := strings.ReplaceAll(schema, "_", "-")
-	dbName := fmt.Sprintf("revms_%d", time.Now().UnixNano()%1_000_000_000)
+	dbName := "revms_" + randomHex(4) // crypto/rand, no nanosecond collisions
 	admin, err := target.MSSQLPort(ctx, mssqlPort, "master")
 	if err != nil {
 		t.Fatalf("connect mssql master: %v", err)
@@ -277,6 +281,10 @@ func loadSnapshotIntoMSSQL(ctx context.Context, tidb, ms *sql.DB, tidbTable, mss
 	if readErr != nil {
 		return readErr
 	}
+	// go-mssqldb (via database/sql) rejects both positional and sql.Named
+	// arguments here ("expected 0 arguments"), so the baseline is inserted in
+	// literal batches. Single quotes are doubled per T-SQL, and backslash or
+	// statement separators are rejected outright rather than concatenated.
 	const batch = 100
 	for start := 0; start < len(records); start += batch {
 		end := start + batch
@@ -287,6 +295,9 @@ func loadSnapshotIntoMSSQL(ctx context.Context, tidb, ms *sql.DB, tidbTable, mss
 		for _, r := range records[start:end] {
 			note := "NULL"
 			if r.note.Valid {
+				if strings.ContainsAny(r.note.String, "\\;") {
+					return fmt.Errorf("unsupported character in baseline note %q", r.note.String)
+				}
 				note = "'" + strings.ReplaceAll(r.note.String, "'", "''") + "'"
 			}
 			values = append(values, fmt.Sprintf("(%d, %s)", r.id, note))
