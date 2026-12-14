@@ -319,10 +319,11 @@ def literal(family, sql_type, dialect, row, profile=None):
         return "0"
     if profile == "ascii":
         return "'" + fit_string("abcdef", sql_type) + "'"
-    if profile == "unicode_cjk":
-        return "'" + fit_string("中文测试", sql_type) + "'"
-    if profile == "emoji":
-        return "'" + fit_string("emoji😀", sql_type) + "'"
+    if profile in ("unicode_cjk", "emoji"):
+        if dialect == "mssql" and "nvarchar" not in t and "nchar" not in t:
+            return "'" + fit_string("abcd", sql_type) + "'"
+        text = "中文测试" if profile == "unicode_cjk" else "emoji😀"
+        return "'" + fit_string(text, sql_type) + "'"
     if profile == "long":
         # keep well under the declared width
         m = TYPE_ARGS.search(t)
@@ -346,6 +347,20 @@ def literal(family, sql_type, dialect, row, profile=None):
             return "'23:59:59'"
         return "'2038-01-19 03:14:07'"
     if profile == "fractional_second":
+        if dialect == "mssql":
+            if base_t == "smalldatetime":
+                return "'2026-01-02 03:04:00'"
+            if base_t == "datetime":
+                return "'2026-01-02 03:04:05.123'"
+            if base_t == "datetime2":
+                m = TYPE_ARGS.search(t)
+                digits = 6
+                if m and m.group(1).strip().isdigit():
+                    digits = min(int(m.group(1).strip()), 6)
+                frac = "123456"[:digits] or "1"
+                return f"'2026-01-02 03:04:05.{frac}'"
+            if base_t == "time":
+                return "'03:04:05.123'"
         if t == "time" or t.startswith("time "):
             return "'03:04:05.123456'"
         return "'2026-01-02 03:04:05.123456'"
@@ -407,6 +422,22 @@ def binary_literal(dialect, hexstr):
     return "X'" + hexstr + "'"
 
 
+def string_pk_token(row, sql_type):
+    """Short unique token that fits the declared CHAR/VARCHAR width."""
+    m = TYPE_ARGS.search(sql_type.lower())
+    limit = None
+    if m:
+        head = m.group(1).split(",")[0].strip()
+        if head.isdigit():
+            limit = int(head)
+    token = str(row)
+    if limit is None or len(token) <= limit:
+        return token
+    if limit == 1:
+        return "0123456789abcdefghijklmnopqrstuvwxyz"[row % 36]
+    return token[:limit]
+
+
 def row_values(table, dialect, row, overrides=None, null_row=None):
     """One INSERT for a generated row; skips nothing (all columns listed)."""
     cols, vals = [], []
@@ -417,7 +448,7 @@ def row_values(table, dialect, row, overrides=None, null_row=None):
             val = overrides[name]
         elif col["name"] in pk and col["family"] in ("integer", "decimal", "float", "string", "binary"):
             if col["family"] == "string":
-                val = f"'k{row}'"
+                val = "'" + string_pk_token(row, col["sql_type"]) + "'"
             elif col["family"] == "binary":
                 val = binary_literal(dialect, f"{row:02x}")
             else:
@@ -519,7 +550,7 @@ def eligible_external(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
-    if has_mssql_rowversion(table) or has_enum_set(table):
+    if has_mssql_rowversion(table) or has_enum_set(table) or has_mssql_xml(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -570,6 +601,15 @@ def _mssql_awkward(col):
     return _is_datetime_col(col) or _is_uuid_col(col) or _is_time_only_col(col)
 
 
+def has_mssql_xml(table):
+    if table["dialect"] != "mssql":
+        return False
+    for col in table["columns"]:
+        if _base(col) == "xml":
+            return True
+    return False
+
+
 def mssql_convert_expr(col):
     """T-SQL source-side expression that renders the value like TiDB does."""
     name = f"[{col['name']}]"
@@ -584,8 +624,15 @@ def _mssql_col_expr(col, mode):
     name = f"[{col['name']}]"
     if _base(col) in ("char", "nchar"):
         return f"RTRIM({name}) AS {name}"
-    if mode == "convert" and (_is_datetime_col(col) or _is_uuid_col(col)):
+    if mode == "convert" and _is_datetime_col(col) or mode == "convert" and _is_uuid_col(col):
         return mssql_convert_expr(col)
+    if mode == "exclude" and False:
+        pass
+    if _base(col) == "bit":
+        # go-mssqldb renders bit as true/false while TiDB TINYINT(1) renders 0/1
+        if mode == "convert":
+            return f"CONVERT(int, {name}) AS {name}"
+        return name
     return name
 
 
@@ -615,7 +662,15 @@ def build_queries(table):
         # unquoted lower-case identifiers are valid in both PostgreSQL and TiDB
         names = [c["name"] for c in table["columns"]]
         query = f"SELECT {', '.join(names)} FROM {tbl} ORDER BY {pk_order}"
-        return query, None, len(names)
+        bool_cols = [c for c in table["columns"] if c["family"] == "boolean" or _base(c) in ("bool", "boolean")]
+        source_query = None
+        if bool_cols:
+            # pgx renders boolean as true/false; TiDB TINYINT(1) renders 1/0
+            bool_names = {c["name"] for c in bool_cols}
+            exprs = [f"CAST({c['name']} AS int) AS {c['name']}" if c["name"] in bool_names else c["name"]
+                     for c in table["columns"]]
+            source_query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {pk_order}"
+        return query, source_query, len(names)
     exprs = [sql_ident(dialect, c["name"]) for c in table["columns"]]
     query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {', '.join(sql_ident(dialect, p) for p in table['primary_key'])}"
     return query, None, len(exprs)
@@ -654,7 +709,7 @@ def export_table_cases(table, route_id, source):
             return str(row)
         if pk_col["family"] == "binary":
             return binary_literal(dialect, f"{row:02x}")
-        return f"'k{row}'"
+        return "'" + string_pk_token(row, pk_col["sql_type"]) + "'"
 
     def pk_probe_value(row):
         if pk_col["family"] == "binary":

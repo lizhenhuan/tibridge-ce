@@ -12,7 +12,7 @@
     "expected_unsupported": [
       {
         "table": "databaselog",
-        "reason": "reserved_identifier"
+        "reason": "mssql_xml_unsupported,reserved_identifier"
       },
       {
         "table": "address",
@@ -31,8 +31,24 @@
         "reason": "no_tidb_mapping:organizationnode:[hierarchyid]"
       },
       {
+        "table": "illustration",
+        "reason": "mssql_xml_unsupported"
+      },
+      {
+        "table": "jobcandidate",
+        "reason": "mssql_xml_unsupported"
+      },
+      {
+        "table": "person",
+        "reason": "mssql_xml_unsupported"
+      },
+      {
         "table": "productdocument",
         "reason": "no_tidb_mapping:documentnode:[hierarchyid]"
+      },
+      {
+        "table": "productmodel",
+        "reason": "mssql_xml_unsupported"
       },
       {
         "table": "productproductphoto",
@@ -41,6 +57,10 @@
       {
         "table": "salesterritory",
         "reason": "reserved_identifier"
+      },
+      {
+        "table": "store",
+        "reason": "mssql_xml_unsupported"
       }
     ]
   },
