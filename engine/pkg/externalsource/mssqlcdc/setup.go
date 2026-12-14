@@ -210,7 +210,14 @@ func EnsureCaptureNamed(ctx context.Context, db *sql.DB, tables []*Table, create
 			stmt += `, @capture_instance = @p3`
 			args = append(args, instance)
 		}
-		if _, err := db.ExecContext(ctx, stmt, args...); err != nil {
+		if err := execCDCEnable(ctx, db, stmt, args...); err != nil {
+			if ctx.Err() != nil {
+				return created, ctx.Err()
+			}
+			if IsCDCEnableTransient(err) {
+				return created, errors.WrapError(errors.ErrExternalSourceCapture, err,
+					fmt.Sprintf("cannot enable Change Data Capture on %s: SQL Server Agent is still starting", t))
+			}
 			return created, errors.WrapError(errors.ErrExternalSourceCapture, err,
 				fmt.Sprintf("cannot enable Change Data Capture on %s, which needs db_owner", t))
 		}

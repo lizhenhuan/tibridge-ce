@@ -165,6 +165,12 @@ func ClassifyError(err error) error {
 		return err
 	}
 	msg := serverErr.Message
+	if IsCDCEnableTransient(err) {
+		// SQL Server Agent is still starting: the enabling call retries, and a
+		// reader that exhausts its retries must stay retryable rather than be
+		// reported as a permission problem.
+		return err
+	}
 	switch serverErr.Number {
 	case 916, 4060, 4064, 18452, 18456, 18461:
 		// cannot open the database, login failed

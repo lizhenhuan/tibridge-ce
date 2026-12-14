@@ -150,8 +150,11 @@ func followAdd(ctx context.Context, cfg *Config, t *Table) error {
 		log.Info("mssql cdc enables a capture instance that captures the columns ADD added; "+
 			"it waits for the open transactions that changed the table",
 			zap.Stringer("table", t), zap.String("captureInstance", name))
-		if _, err := cfg.DB.ExecContext(ctx, `EXEC sys.sp_cdc_enable_table @source_schema = @p1, @source_name = @p2,
+		if err := execCDCEnable(ctx, cfg.DB, `EXEC sys.sp_cdc_enable_table @source_schema = @p1, @source_name = @p2,
  @role_name = NULL, @supports_net_changes = 0, @capture_instance = @p3`, t.Schema, t.Name, name); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return errors.WrapError(errors.ErrExternalSourceCapture, err,
 				fmt.Sprintf("cannot enable a capture instance on %s that captures the columns ADD added, which needs db_owner", t))
 		}
