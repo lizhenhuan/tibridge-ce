@@ -80,8 +80,9 @@ func TestExecCDCEnableReportsTheAgentAfterExhaustion(t *testing.T) {
 	}
 	defer db.Close()
 	agent := mssql.Error{Number: 14258, Message: "Cannot perform this operation while SQLServerAgent is starting"}
-	mock.ExpectExec("sp_cdc_enable_table").WillReturnError(agent)
-	mock.ExpectExec("sp_cdc_enable_table").WillReturnError(agent)
+	for attempt := 0; attempt <= len(cdcEnableRetryDelays); attempt++ {
+		mock.ExpectExec("sp_cdc_enable_table").WillReturnError(agent)
+	}
 	err = execCDCEnable(context.Background(), db, "EXEC sys.sp_cdc_enable_table @source_schema = @p1", "dbo")
 	if err == nil {
 		t.Fatal("expected the exhausted retry to fail")
