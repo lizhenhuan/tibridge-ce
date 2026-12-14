@@ -199,6 +199,8 @@ def build_ddl(table, dialect, target, source_dialect=None):
                 return None
             if dialect == "mysql":
                 typ = re.sub(r"\bAUTO_INCREMENT\b", "", typ, flags=re.I).strip()
+                if typ.upper() == "SERIAL":
+                    typ = "BIGINT UNSIGNED"
                 col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
                 if is_stringish(col) and col_base not in ("enum", "set"):
                     typ = typ + " COLLATE utf8mb4_bin"
@@ -230,8 +232,76 @@ def build_ddl(table, dialect, target, source_dialect=None):
     return f"CREATE TABLE {q} (\n" + ",\n".join(cols) + "\n)" + suffix
 
 
+def _decimal_ps(sql_type):
+    m = TYPE_ARGS.search(sql_type.lower())
+    if not m:
+        return None
+    parts = [x.strip() for x in m.group(1).split(",")]
+
+    def num(i, default):
+        if i < len(parts):
+            mm = re.match(r"\d+", parts[i])
+            if mm:
+                return int(mm.group(0))
+        return default
+
+    return num(0, 18), num(1, 0)
+
+
+def _target_fsp(sql_type, family, dialect):
+    """Fractional digits of the TiDB target column for this source type."""
+    if dialect == "mssql":
+        t = sql_type.lower()
+        if "datetime2" in t:
+            return 6
+        if "datetime" in t:
+            return 3
+        if t.startswith("time"):
+            return 3
+        return 0
+    typ = map_type(sql_type, family) or ""
+    if typ.upper().startswith(("DATETIME", "TIME")):
+        m = TYPE_ARGS.search(typ)
+        if m:
+            return min(int(m.group(1).split(",")[0]), 6)
+    return 0
+
+
+def _decimal_literal(profile, p, s):
+    p = max(p or 18, 1)
+    s = max(min(s or 0, 30), 0)
+    int_digits = max(p - s, 0)
+    max_val = ("9" * min(int_digits, 65)) if int_digits else "0"
+    if s > 0:
+        max_val = max_val + "." + "9" * s
+        tiny = "0." + "0" * (s - 1) + "1"
+    else:
+        tiny = "1"
+    if profile == "zero":
+        return "0"
+    if profile == "max":
+        return max_val
+    if profile == "min":
+        return "-" + max_val
+    if profile == "negative":
+        return "-" + (tiny if int_digits == 0 else "1")
+    if profile in ("scale_max", "tiny"):
+        return tiny
+    if profile == "scale_round":
+        if s == 0:
+            return "2"
+        head = "1" if int_digits >= 1 else "0"
+        return head + "." + "2" * s
+    return None
+
+
 def literal(family, sql_type, dialect, row, profile=None):
-    """A deterministic, type-appropriate SQL literal for one cell."""
+    """A deterministic, type-appropriate SQL literal for one cell.
+
+    Profile values are adapted to the declared type (precision/scale, fsp,
+    width, charset) so a boundary value is never silently rounded/truncated
+    differently from the probe that checks it.
+    """
     if profile == "null":
         return "NULL"
     t = sql_type.lower()
@@ -240,13 +310,10 @@ def literal(family, sql_type, dialect, row, profile=None):
     if dialect == "mssql" and base_t == "tinyint":
         unsigned = True
     if base_t in ("enum", "set"):
-        if profile == "null":
-            return "NULL"
         member = re.search(r"'((?:[^']|'')*)'", sql_type)
         return "'" + (member.group(1) if member else "v") + "'"
-    if base_t in ("decimal", "numeric", "dec", "number") and not TYPE_ARGS.search(t):
-        if profile == "null":
-            return "NULL"
+    bare_numeric = base_t in ("decimal", "numeric", "dec", "number") and not TYPE_ARGS.search(t)
+    if bare_numeric:
         if profile in ("zero", "scale_max", "tiny"):
             return "0"
         if profile == "scale_round":
@@ -258,12 +325,48 @@ def literal(family, sql_type, dialect, row, profile=None):
         if profile == "negative":
             return str(-row)
         return str(row)
-    if "uniqueidentifier" in t or re.search(r"\buuid\b", t):
+    if base_t in ("decimal", "numeric", "dec", "number"):
+        ps = _decimal_ps(sql_type)
+        if ps and profile is not None:
+            val = _decimal_literal(profile, ps[0], ps[1])
+            if val is not None:
+                return val
+    if base_t in ("money", "smallmoney"):
+        if base_t == "money":
+            hi, lo, large = "922337203685477.5807", "-922337203685477.5808", "100000.0000"
+        else:
+            hi, lo, large = "214748.3647", "-214748.3648", "10000.0000"
+        if profile in ("zero",):
+            return "0"
+        if profile in ("tiny", "scale_max"):
+            return "0.0001"
+        if profile == "scale_round":
+            return "1.2345"
+        if profile == "max":
+            return hi
+        if profile == "min":
+            return lo
+        if profile == "negative":
+            return "-1"
+        if profile == "large":
+            return large
         if profile == "null":
             return "NULL"
+        return f"{row}.2500"
+    if "uniqueidentifier" in t or re.search(r"\buuid\b", t):
         if profile == "empty":
             return "'00000000-0000-0000-0000-000000000000'"
         return "'00000000-0000-0000-0000-000000000001'"
+    if base_t == "year":
+        if profile == "zero":
+            return "0"
+        if profile == "min":
+            return "1901"
+        if profile == "max":
+            return "2155"
+        if profile == "negative":
+            return "2000"
+        return "2024"
     if profile == "zero":
         return "0"
     if profile == "min":
@@ -275,8 +378,6 @@ def literal(family, sql_type, dialect, row, profile=None):
             return "-32768"
         if "bigint" in t:
             return "-9223372036854775807"
-        if "decimal" in t or "numeric" in t or "number" in t:
-            return "-1"
         return "-2147483648"
     if profile == "max":
         if unsigned:
@@ -296,8 +397,6 @@ def literal(family, sql_type, dialect, row, profile=None):
             return "32767"
         if "bigint" in t or "serial" in t:
             return "9223372036854775807"
-        if "decimal" in t or "numeric" in t or "number" in t:
-            return "99999"
         return "2147483647"
     if profile == "negative":
         return "0" if unsigned else str(-row)
@@ -318,14 +417,11 @@ def literal(family, sql_type, dialect, row, profile=None):
             return "'{}'"
         return "0"
     if profile == "ascii":
-        return "'" + fit_string("abcdef", sql_type) + "'"
+        return str_literal("abcdef", sql_type, dialect)
     if profile in ("unicode_cjk", "emoji"):
-        if dialect == "mssql" and "nvarchar" not in t and "nchar" not in t:
-            return "'" + fit_string("abcd", sql_type) + "'"
         text = "中文测试" if profile == "unicode_cjk" else "emoji😀"
-        return "'" + fit_string(text, sql_type) + "'"
+        return str_literal(text, sql_type, dialect)
     if profile == "long":
-        # keep well under the declared width
         m = TYPE_ARGS.search(t)
         n = 64
         if m:
@@ -333,18 +429,27 @@ def literal(family, sql_type, dialect, row, profile=None):
                 n = max(1, min(int(m.group(1).split(",")[0]), 64))
             except ValueError:
                 n = 64
-        return "'" + ("x" * n) + "'"
-    if profile == "epoch":
-        if t.startswith("date") and "time" not in t:
+        return str_literal("x" * n, sql_type, dialect)
+    if base_t == "date" or (t.startswith("date") and "time" not in t):
+        if profile == "epoch":
             return "'1970-01-01'"
-        if t == "time" or t.startswith("time "):
+        if profile == "far_future":
+            return "'2038-01-19'"
+        if profile == "fractional_second":
+            return "'2026-01-02'"
+    if base_t == "time" or (t.startswith("time") and "stamp" not in t and "datetime" not in t):
+        fsp = _target_fsp(sql_type, family, dialect)
+        if profile == "epoch":
             return "'00:00:00'"
+        if profile == "far_future":
+            return "'23:59:59'"
+        if profile == "fractional_second":
+            if fsp > 0:
+                return "'03:04:05." + "123456"[:fsp] + "'"
+            return "'03:04:06'"
+    if profile == "epoch":
         return "'1970-01-01 00:00:00'"
     if profile == "far_future":
-        if t.startswith("date") and "time" not in t:
-            return "'2038-01-19'"
-        if t == "time" or t.startswith("time "):
-            return "'23:59:59'"
         return "'2038-01-19 03:14:07'"
     if profile == "fractional_second":
         if dialect == "mssql":
@@ -353,23 +458,17 @@ def literal(family, sql_type, dialect, row, profile=None):
             if base_t == "datetime":
                 return "'2026-01-02 03:04:05.123'"
             if base_t == "datetime2":
-                m = TYPE_ARGS.search(t)
-                digits = 6
-                if m and m.group(1).strip().isdigit():
-                    digits = min(int(m.group(1).strip()), 6)
-                frac = "123456"[:digits] or "1"
-                return f"'2026-01-02 03:04:05.{frac}'"
-            if base_t == "time":
-                return "'03:04:05.123'"
-        if t == "time" or t.startswith("time "):
-            return "'03:04:05.123456'"
-        return "'2026-01-02 03:04:05.123456'"
+                return "'2026-01-02 03:04:05.123456'"
+        fsp = _target_fsp(sql_type, family, dialect)
+        if fsp > 0:
+            return "'2026-01-02 03:04:05." + "123456"[:fsp] + "'"
+        return "'2026-01-02 03:04:06'"
     if profile == "sample":
         if "json" in t:
             return "'{\"a\": 1}'"
         if "uuid" in t or "uniqueidentifier" in t:
             return "'00000000-0000-0000-0000-000000000001'"
-        return "'sample'"
+        return str_literal("sample", sql_type, dialect)
     if family == "integer":
         return str(row)
     if family == "decimal":
@@ -377,9 +476,9 @@ def literal(family, sql_type, dialect, row, profile=None):
     if family == "float":
         return f"{row}.5"
     if family == "temporal":
-        if t.startswith("date") and "time" not in t:
+        if base_t == "date" or (t.startswith("date") and "time" not in t):
             return f"'2024-01-0{min(row, 9)}'"
-        if t.startswith("time") and "stamp" not in t and "datetime" not in t:
+        if base_t == "time" or (t.startswith("time") and "stamp" not in t and "datetime" not in t):
             return f"'10:00:0{min(row, 9)}'"
         return f"'2024-01-0{min(row, 9)} 10:00:0{min(row, 9)}'"
     if family == "boolean":
@@ -390,7 +489,19 @@ def literal(family, sql_type, dialect, row, profile=None):
         if "json" in t:
             return "'{\"a\": 1}'"
         return "'00000000-0000-0000-0000-000000000001'"
-    return f"'v{row}'"
+    return str_literal("v", sql_type, dialect)
+
+
+def str_literal(text, sql_type, dialect):
+    """Quote and fit a string literal; T-SQL needs N'...' for non-ASCII."""
+    t = sql_type.lower()
+    if dialect == "mssql" and "nvarchar" not in t and "nchar" not in t and any(ord(c) > 127 for c in text):
+        text = "abcd"
+    fitted = fit_string(text, sql_type)
+    lit = "'" + fitted.replace("'", "''") + "'"
+    if dialect == "mssql" and any(ord(c) > 127 for c in fitted):
+        lit = "N" + lit
+    return lit
 
 
 def fit_string(text, sql_type):
@@ -767,13 +878,14 @@ def export_table_cases(table, route_id, source):
             if col["name"] in pk and prof in ("null", "empty"):
                 return
             val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
+            probe_val = val[1:] if val.startswith("N'") else val
             setup[0] = row_values(table, dialect, 1, overrides={col["name"]: val})
             inc.append(row_values(table, dialect, rows + 1))
             if col["name"] == pk0:
-                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE `{pk0}` = {val}) + "
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE `{pk0}` = {probe_val}) + "
                          f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)})")
             else:
-                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], val)}) + "
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], probe_val)}) + "
                          f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)})")
             expect = "2"
         else:
