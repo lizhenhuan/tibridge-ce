@@ -397,7 +397,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		// Kill as soon as enough snapshot rows landed, then resume from the
 		// checkpoint; the final row-by-row comparison proves the restart
 		// neither lost nor duplicated a row.
-		if err := waitAtLeastOrExit(ctx, target, countQuery(schema, c.Table), c.KillAfterRows, 5*time.Minute, handle); err != nil {
+		if err := waitAtLeastOrExit(ctx, target, countQuery(schema, c.Table), c.KillAfterRows, snapshotWait(), handle); err != nil {
 			return fmt.Errorf("crash point: %w", err)
 		}
 		handle.Stop()
@@ -412,7 +412,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		rows = 1024
 	}
 	if rows > 0 {
-		if err := waitRowsOrExit(ctx, target, countQuery(schema, c.Table), rows, 10*time.Minute, handle); err != nil {
+		if err := waitRowsOrExit(ctx, target, countQuery(schema, c.Table), rows, snapshotWait(), handle); err != nil {
 			return fmt.Errorf("snapshot: %w", err)
 		}
 	}
@@ -454,7 +454,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		}
 		if c.ProbeQuery != "" && !c.DDLExpectStop {
 			probe := replace(targetQueryFor(c.Source, c.ProbeQuery))
-			if err := waitUntilOrExit(ctx, 5*time.Minute, 2*time.Second, handle, func() error {
+			if err := waitUntilOrExit(ctx, probeWait(), 2*time.Second, handle, func() error {
 				var got string
 				if err := target.QueryRowContext(ctx, probe).Scan(&got); err != nil {
 					return err
@@ -486,7 +486,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		// No Go Oracle client: compare source and target through the engine.
 		// Retry until the incremental changes are visible, a count probe alone
 		// can pass before the changed rows land.
-		if err := waitUntilOrExit(ctx, 3*time.Minute, 2*time.Second, handle, func() error {
+		if err := waitUntilOrExit(ctx, probeWait(), 2*time.Second, handle, func() error {
 			return oracleCompare(ctx, lab, spec, ports.tidb)
 		}); err != nil {
 			return fmt.Errorf("oracle compare did not converge: %w", err)
@@ -501,7 +501,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 	// Re-read both sides until they agree: an update/delete probe that only
 	// counts rows is true before the change reaches TiDB, and comparing once
 	// would race the applier.
-	if err := waitUntilOrExit(ctx, 2*time.Minute, time.Second, handle, func() error {
+	if err := waitUntilOrExit(ctx, probeWait(), time.Second, handle, func() error {
 		src, err := Snapshot(ctx, source, sourceReplace(sourceQuery), c.Columns)
 		if err != nil {
 			return fmt.Errorf("snapshot source: %w", err)
@@ -533,6 +533,21 @@ func targetQueryFor(source, query string) string {
 	default:
 		return query
 	}
+}
+
+// snapshotWait and probeWait keep a failing case cheap: an incremental
+// change lands in seconds, but a literal probe that can never match used to
+// burn five minutes per case. Operators can raise them for slow labs.
+func snapshotWait() time.Duration { return envDuration("TIBRIDGE_E2E_SNAPSHOT_TIMEOUT", 5*time.Minute) }
+func probeWait() time.Duration    { return envDuration("TIBRIDGE_E2E_PROBE_TIMEOUT", 90*time.Second) }
+
+func envDuration(name string, fallback time.Duration) time.Duration {
+	if raw := os.Getenv(name); raw != "" {
+		if value, err := time.ParseDuration(raw); err == nil && value > 0 {
+			return value
+		}
+	}
+	return fallback
 }
 
 func countQuery(schema, table string) string {
