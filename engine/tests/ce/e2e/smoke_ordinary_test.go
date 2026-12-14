@@ -76,11 +76,10 @@ func TestSmokeOrdinaryTableRoutes(t *testing.T) {
 
 func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeCase) {
 	t.Helper()
-	// The dialect fixtures for pg/oracle/mssql are not wired yet. Skip them
-	// explicitly instead of silently writing to the mysql service, which is
-	// the false-green the README used to describe.
-	if route.source != "mysql" {
-		t.Skipf("route %s needs a %s dialect fixture; only the mysql source is wired today", route.name, route.source)
+	switch route.source {
+	case "mysql", "pg":
+	default:
+		t.Skipf("route %s needs a %s dialect fixture; not wired yet", route.name, route.source)
 	}
 
 	profiles := []string{}
@@ -90,7 +89,6 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	if err := lab.Up(ctx, profiles, route.source, route.target, "mysql"); err != nil {
 		t.Fatalf("start lab: %v", err)
 	}
-
 	sourcePort, err := lab.Port(ctx, route.source, sourceContainerPort(route.source))
 	if err != nil {
 		t.Fatalf("resolve source port: %v", err)
@@ -100,7 +98,6 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 		t.Fatalf("resolve target port: %v", err)
 	}
 
-	// TiDB's lab root account has no password; MySQL's does.
 	targetPassword := lab.password
 	if route.target == "tidb" {
 		targetPassword = ""
@@ -112,29 +109,51 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 	defer target.Close()
 
 	schema := uniqueName("smoke_" + strings.ReplaceAll(route.name, "-", "_"))
-	orders := quoteIdent(schema) + ".orders"
+	tgtOrders := quoteIdent(schema) + ".orders"
+	tgtName := schema + ".orders"
+	srcName := schema + ".orders"
+	var sourceDB *sql.DB
+	var srcOrders string
+	switch route.source {
+	case "mysql":
+		sourceDB, err = lab.MySQLPortAs(ctx, sourcePort, "", lab.password)
+		if err != nil {
+			t.Fatalf("connect source: %v", err)
+		}
+		srcOrders = quoteIdent(schema) + ".orders"
+		if _, err := sourceDB.ExecContext(ctx, "CREATE DATABASE "+quoteIdent(schema)); err != nil {
+			t.Fatalf("create source database: %v", err)
+		}
+		if _, err := sourceDB.ExecContext(ctx, "CREATE TABLE "+srcOrders+"(id INT PRIMARY KEY, note VARCHAR(32))"); err != nil {
+			t.Fatalf("create source table: %v", err)
+		}
+		if err := seedBaseline(ctx, sourceDB, srcOrders, 1024); err != nil {
+			t.Fatalf("seed source: %v", err)
+		}
+	case "pg":
+		sourceDB, err = lab.PostgresPort(ctx, sourcePort, "ce")
+		if err != nil {
+			t.Fatalf("connect source: %v", err)
+		}
+		srcOrders = schema + ".orders"
+		statements := []string{
+			"CREATE SCHEMA " + schema,
+			"CREATE TABLE " + srcOrders + "(id integer PRIMARY KEY, note varchar(32))",
+			"ALTER TABLE " + srcOrders + " REPLICA IDENTITY FULL",
+			"INSERT INTO " + srcOrders + " SELECT g, 'baseline' FROM generate_series(1,1024) AS g",
+		}
+		for _, stmt := range statements {
+			if _, err := sourceDB.ExecContext(ctx, stmt); err != nil {
+				t.Fatalf("source fixture %q: %v", stmt, err)
+			}
+		}
+	}
+	defer sourceDB.Close()
 
-	source, err := lab.MySQLPortAs(ctx, sourcePort, "", lab.password)
-	if err != nil {
-		t.Fatalf("connect source: %v", err)
-	}
-	defer source.Close()
-	if _, err := source.ExecContext(ctx, "CREATE DATABASE "+quoteIdent(schema)); err != nil {
-		t.Fatalf("create source database: %v", err)
-	}
-	if _, err := source.ExecContext(ctx, "CREATE TABLE "+orders+"(id INT PRIMARY KEY, note VARCHAR(32))"); err != nil {
-		t.Fatalf("create source table: %v", err)
-	}
-	if err := seedBaseline(ctx, source, orders, 1024); err != nil {
-		t.Fatalf("seed source: %v", err)
-	}
-
-	// Create the target on the real endpoint. When target is TiDB this is the
-	// published 4000 port, not the mysql service.
 	if _, err := target.ExecContext(ctx, "CREATE DATABASE "+quoteIdent(schema)); err != nil {
 		t.Fatalf("create target database: %v", err)
 	}
-	if _, err := target.ExecContext(ctx, "CREATE TABLE "+orders+"(id INT PRIMARY KEY, note VARCHAR(32))"); err != nil {
+	if _, err := target.ExecContext(ctx, "CREATE TABLE "+tgtOrders+"(id INT PRIMARY KEY, note VARCHAR(32))"); err != nil {
 		t.Fatalf("create target table: %v", err)
 	}
 	targetVersion, err := scalarSQL(ctx, target, "SELECT VERSION()")
@@ -145,52 +164,47 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 		t.Fatalf("target for %s is %q, want TiDB", route.name, targetVersion)
 	}
 
-	// Start the applier; it keeps running after the snapshot to stream DML, so
-	// observations and DML happen while it runs, then it is stopped.
 	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
 		Source:         route.source,
 		SourcePort:     sourcePort,
+		SourceDatabase: "ce",
 		Target:         route.target,
 		TargetPort:     targetPort,
 		TargetPassword: targetPassword,
-		SourceTable:    schema + ".orders",
-		TargetTable:    schema + ".orders",
+		SourceTable:    srcName,
+		TargetTable:    tgtName,
 		Applier:        "smoke",
 	})
 	if err != nil {
 		t.Fatalf("start applier: %v", err)
 	}
 	defer handle.Stop()
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders, 1024, 10*time.Minute); err != nil {
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+tgtOrders, 1024, 10*time.Minute); err != nil {
 		t.Fatalf("full copy did not land: %v", err)
 	}
 
-	// Incremental DML.
-	if _, err := source.ExecContext(ctx, "UPDATE "+orders+" SET note='updated' WHERE id=1"); err != nil {
+	if _, err := sourceDB.ExecContext(ctx, "UPDATE "+srcOrders+" SET note='updated' WHERE id=1"); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if _, err := source.ExecContext(ctx, "DELETE FROM "+orders+" WHERE id=2"); err != nil {
+	if _, err := sourceDB.ExecContext(ctx, "DELETE FROM "+srcOrders+" WHERE id=2"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := source.ExecContext(ctx, "INSERT INTO "+orders+" VALUES (2000, NULL)"); err != nil {
+	if _, err := sourceDB.ExecContext(ctx, "INSERT INTO "+srcOrders+" VALUES (2000, NULL)"); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	// Count alone stays 1024 across UPDATE+DELETE+INSERT; wait for the actual
-	// change to reach the target before comparing rows.
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=1 AND note='updated'", 1, 2*time.Minute); err != nil {
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+tgtOrders+" WHERE id=1 AND note='updated'", 1, 2*time.Minute); err != nil {
 		t.Fatalf("update did not reach the target: %v", err)
 	}
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=2", 0, 2*time.Minute); err != nil {
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+tgtOrders+" WHERE id=2", 0, 2*time.Minute); err != nil {
 		t.Fatalf("delete did not reach the target: %v", err)
 	}
-	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+orders+" WHERE id=2000", 1, 2*time.Minute); err != nil {
+	if err := waitRows(ctx, target, "SELECT COUNT(*) FROM "+tgtOrders+" WHERE id=2000", 1, 2*time.Minute); err != nil {
 		t.Fatalf("insert did not reach the target: %v", err)
 	}
 
-	query := "SELECT id, note FROM " + orders + " ORDER BY id"
 	summary, err := AssertConsistent("post-dml",
-		mustSnapshot(t, ctx, source, query, 2),
-		mustSnapshot(t, ctx, target, query, 2),
+		mustSnapshot(t, ctx, sourceDB, "SELECT id, note FROM "+srcOrders+" ORDER BY id", 2),
+		mustSnapshot(t, ctx, target, "SELECT id, note FROM "+tgtOrders+" ORDER BY id", 2),
 	)
 	if err != nil {
 		t.Fatalf("target diverged after incremental DML: %v", err)
@@ -199,7 +213,8 @@ func runSmokeRoute(t *testing.T, ctx context.Context, lab *Compose, route smokeC
 		t.Fatalf("summary = %+v, want 1024 rows", summary)
 	}
 	if err := lab.WriteReport("smoke-"+route.name, map[string]any{
-		"route": route.name, "source_version": "", "target_version": targetVersion, "summary": summary, "run": map[string]any{"log": handle.Log, "checks": handle.Checks},
+		"route": route.name, "source_version": "", "target_version": targetVersion, "summary": summary,
+		"run": map[string]any{"log": handle.Log, "checks": handle.Checks},
 	}); err != nil {
 		t.Fatalf("write report: %v", err)
 	}

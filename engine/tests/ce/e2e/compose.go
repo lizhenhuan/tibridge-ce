@@ -320,6 +320,7 @@ func (c *Compose) MySQLPortAs(ctx context.Context, port, database, password stri
 type DialectSpec struct {
 	Source         string
 	SourcePort     string
+	SourceDatabase string
 	Target         string
 	TargetPort     string
 	TargetPassword string
@@ -421,7 +422,7 @@ func syncTiDBSource(ctx context.Context, lab *Compose, schema, applier string) (
 func (c *Compose) PostgresPort(ctx context.Context, port, database string) (*sql.DB, error) {
 	c.t.Helper()
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%s user=postgres password=%s dbname=%s sslmode=disable", port, c.password, database)
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -562,16 +563,12 @@ func (h *SyncHandle) Stop() {
 	}
 }
 
-// startOrdinaryDialect starts `cdc-source mysql sync` and returns a handle so
-// the caller can observe the target, apply changes, then stop the applier.
-func startOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (*SyncHandle, error) {
-	lab.t.Helper()
-	if spec.Source != "mysql" {
-		return nil, fmt.Errorf("startOrdinaryDialect: source %q not wired yet", spec.Source)
-	}
+// buildDialectCommand assembles the applier command for a source dialect.
+// Keep every flag in exactly one place so a change cannot miss a route.
+func buildDialectCommand(ctx context.Context, lab *Compose, spec DialectSpec) (*exec.Cmd, *os.File, string, error) {
 	passwordFile := filepath.Join(lab.results, "password")
 	if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	mapping := filepath.Join(lab.results, "mapping-"+spec.Applier+".json")
 	body, err := json.Marshal(map[string]any{
@@ -582,38 +579,76 @@ func startOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (
 		}},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	if err := os.WriteFile(mapping, body, 0o600); err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	binary := os.Getenv(envBinary)
 	if binary == "" {
-		return nil, fmt.Errorf("%s must point at the cdc-source binary", envBinary)
+		return nil, nil, "", fmt.Errorf("%s must point at the cdc-source binary", envBinary)
 	}
 	logPath := filepath.Join(lab.results, "sync-"+spec.Applier+".log")
 	logFile, err := os.Create(logPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	sinkURI := fmt.Sprintf("mysql://root:%s@127.0.0.1:%s/?time-zone=UTC", spec.TargetPassword, spec.TargetPort)
-	command := exec.CommandContext(ctx, binary, "mysql", "sync",
-		"--mysql-address", "127.0.0.1:"+spec.SourcePort,
-		"--mysql-user", "root",
-		"--mysql-password-file", passwordFile,
-		"--mysql-consistent-snapshot",
-		"--mapping", mapping,
-		"--applier-name", spec.Applier,
-		"--source-id", "mysql:"+spec.Applier,
-		"--checkpoint-schema", trimSchema(spec.TargetTable),
-		"--checkpoint-interval", "500ms",
-	)
-	command.Env = append(os.Environ(), "MYSQL_APPLIER_SINK_URI="+sinkURI)
+	var args []string
+	var sinkEnv string
+	switch spec.Source {
+	case "mysql":
+		args = []string{"mysql", "sync",
+			"--mysql-address", "127.0.0.1:" + spec.SourcePort,
+			"--mysql-user", "root",
+			"--mysql-password-file", passwordFile,
+			"--mysql-consistent-snapshot",
+			"--mapping", mapping,
+			"--applier-name", spec.Applier,
+			"--source-id", "mysql:" + spec.Applier,
+			"--checkpoint-schema", trimSchema(spec.TargetTable),
+			"--checkpoint-interval", "500ms"}
+		sinkEnv = "MYSQL_APPLIER_SINK_URI="
+	case "pg":
+		database := spec.SourceDatabase
+		if database == "" {
+			database = "ce"
+		}
+		args = []string{"postgres", "sync",
+			"--pg-address", "127.0.0.1:" + spec.SourcePort,
+			"--pg-database", database,
+			"--pg-user", "postgres",
+			"--pg-password-file", passwordFile,
+			"--pg-sslmode", "disable",
+			"--pg-consistent-snapshot",
+			"--mapping", mapping,
+			"--applier-name", spec.Applier,
+			"--source-id", "postgres:" + spec.Applier,
+			"--checkpoint-schema", trimSchema(spec.TargetTable),
+			"--checkpoint-interval", "500ms"}
+		sinkEnv = "POSTGRES_APPLIER_SINK_URI="
+	default:
+		_ = logFile.Close()
+		return nil, nil, "", fmt.Errorf("buildDialectCommand: source %q not wired yet", spec.Source)
+	}
+	command := exec.CommandContext(ctx, binary, args...)
+	command.Env = append(os.Environ(), sinkEnv+sinkURI)
 	command.Stdout = logFile
 	command.Stderr = logFile
+	return command, logFile, logPath, nil
+}
+
+// startOrdinaryDialect starts the applier and returns a handle so the caller
+// can observe the target, apply changes, then stop it.
+func startOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (*SyncHandle, error) {
+	lab.t.Helper()
+	command, logFile, logPath, err := buildDialectCommand(ctx, lab, spec)
+	if err != nil {
+		return nil, err
+	}
 	if err := command.Start(); err != nil {
 		_ = logFile.Close()
-		return nil, fmt.Errorf("start cdc-source mysql sync: %w", err)
+		return nil, fmt.Errorf("start cdc-source %s sync: %w", spec.Source, err)
 	}
 	handle := &SyncHandle{cmd: command, file: logFile, done: make(chan error, 1), Log: logPath,
 		Checks: []string{"ordinary-table snapshot into " + spec.Target}}
