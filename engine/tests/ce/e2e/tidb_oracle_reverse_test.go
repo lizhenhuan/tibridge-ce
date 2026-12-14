@@ -222,7 +222,7 @@ grant select_catalog_role to %s;`, upper, capturePassword, upper, upper) + "\nex
 	}
 
 	summary, err := AssertConsistent("tidb-oracle",
-		mustSnapshot(t, ctx, tidb, "SELECT id, note FROM "+orders+" ORDER BY id", 2),
+		mustSnapshot(t, ctx, tidb, "SELECT id AS ID, note AS NOTE FROM "+orders+" ORDER BY id", 2),
 		mustSnapshot(t, ctx, oracle, `SELECT "ID", "NOTE" FROM `+targetTable+` ORDER BY "ID"`, 2))
 	if err != nil {
 		t.Fatalf("TiDB and Oracle diverged: %v", err)
