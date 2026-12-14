@@ -109,15 +109,15 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 每条都覆盖：1024 行全量 → 增量 INSERT/UPDATE/DELETE → 停采/重启追平 → 目标制造缺失与错值 → 比对检出 → 修复 → 独立复验，最终逐行一致。
 
-### 5.2 反向 3 条
+### 5.2 反向 3 条（后续 PR）
 
 | 路由 | 状态 |
 | --- | --- |
-| TiDB → PostgreSQL | ✅ 231 已验证（PASS 35.7s），patch 合入本分支 |
-| TiDB → SQL Server | ✅ 231 已验证（PASS 59.7s），patch 合入本分支 |
-| TiDB → Oracle | 进行中 |
+| TiDB → PostgreSQL | ✅ 231 已验证（PASS 35.7s），patch 随反向 PR 合入 |
+| TiDB → SQL Server | ✅ 231 已验证（PASS 59.7s），patch 随反向 PR 合入 |
+| TiDB → Oracle | 进行中，随反向 PR 合入 |
 
-反向采用「真 PD+TiKV+TiDB 源 + 固定快照 TSO + 原生 changefeed」，目标预建空表，逐行比对；与正向共用同一套逐行一致性断言（`AssertConsistent`）。
+**当前分支包含正向 4 条与矩阵；反向路由在独立 PR 中提交**，以免把「已验证」与「已合入」混为一谈。反向采用「真 PD+TiKV+TiDB 源 + 固定快照 TSO + 原生 changefeed」，目标预建空表，逐行比对；与正向共用同一套逐行一致性断言（`AssertConsistent`）。
 
 ### 5.3 故障场景
 
