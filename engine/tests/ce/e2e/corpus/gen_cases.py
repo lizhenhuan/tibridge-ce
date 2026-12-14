@@ -54,6 +54,7 @@ FLOWS = [
     ("update_only", ["snapshot", "update_all_rows", "compare"]),
     ("delete_half", ["snapshot", "delete_half_rows", "compare"]),
     ("insert_two", ["snapshot", "insert_batch", "insert_batch", "compare"]),
+    ("insert_three", ["snapshot", "insert_batch", "insert_batch", "insert_batch", "compare"]),
     ("duplicate_pk_reject", ["snapshot", "insert_duplicate_pk", "expect_error", "compare"]),
     ("null_roundtrip", ["snapshot", "insert_nulls", "update_to_null", "compare"]),
     ("ddl_add_column_default", ["snapshot", "insert_batch", "alter_add_column_default", "insert_more", "compare"]),
@@ -68,6 +69,7 @@ FLOW_PRIORITY = {
     "snapshot_bulk_insert": "P0",
     "snapshot_insert_update_delete": "P0",
     "insert_two": "P0",
+    "insert_three": "P0",
     "duplicate_pk_reject": "P0",
 }
 

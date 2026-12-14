@@ -467,7 +467,7 @@
     "expected_unsupported": [
       {
         "table": "full_types",
-        "reason": "no_tidb_mapping:location:SDO_GEOMETRY"
+        "reason": "oracle_interval_unsupported"
       }
     ]
   },
@@ -812,7 +812,12 @@
     "sha256": "0edf7ca942bac4156516600af908b7497847458575c8954bcc501c120fac6f69",
     "bytes": 10378,
     "tables": 4,
-    "expected_unsupported": []
+    "expected_unsupported": [
+      {
+        "table": "product_information",
+        "reason": "oracle_interval_unsupported"
+      }
+    ]
   },
   {
     "id": "oracle_sh",

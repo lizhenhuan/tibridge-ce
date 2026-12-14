@@ -182,14 +182,29 @@ def build_ddl(table, dialect, target, source_dialect=None):
             typ = map_type(col["sql_type"], col["family"])
             if not typ:
                 return None
+            st = col["sql_type"].lower()
+            src_base = st.split("(")[0].strip().strip('[]"`')
             if source_dialect == "mssql":
-                st = col["sql_type"].lower()
                 if typ == "DATETIME":
                     typ = "DATETIME(3)"
                 elif typ == "TIME":
-                    typ = "TIME(3)"
-                elif st.split("(")[0].strip().strip('[]"`') == "tinyint":
+                    typ = "TIME(6)"
+                elif src_base == "tinyint":
                     typ = "SMALLINT"
+            if source_dialect == "postgres":
+                if typ.startswith("DATETIME"):
+                    typ = "DATETIME(6)"
+                elif typ.startswith("TIME"):
+                    typ = "TIME(6)"
+            if source_dialect == "oracle":
+                if src_base in ("int", "integer", "smallint", "int4"):
+                    # Oracle INTEGER/INT are NUMBER(38)
+                    typ = "DECIMAL(38,0)"
+                elif src_base in ("number", "decimal", "numeric", "dec"):
+                    ps = _decimal_ps(col["sql_type"])
+                    if ps and (ps[1] or 0) == 0:
+                        p = max(ps[0] or 18, 1)
+                        typ = "BIGINT" if p <= 18 else f"DECIMAL({p},0)"
             col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
             if is_stringish(col) and col_base not in ("enum", "set") and typ.upper().split("(")[0] not in ("JSON",):
                 typ = typ + " COLLATE utf8mb4_bin"
@@ -408,6 +423,16 @@ def literal(family, sql_type, dialect, row, profile=None):
         return "0.00001"
     if profile == "scale_round":
         return "1.23456"
+    if profile == "bytes":
+        if family == "binary":
+            if base_t == "binary":
+                m = TYPE_ARGS.search(t)
+                n = 2
+                if m and m.group(1).strip().isdigit():
+                    n = max(1, min(int(m.group(1).strip()), 255))
+                return binary_literal(dialect, "ab" * n)
+            return binary_literal(dialect, "00ff")
+        return "0"
     if profile == "empty":
         if family == "string":
             return "''"
@@ -448,6 +473,8 @@ def literal(family, sql_type, dialect, row, profile=None):
                 return "'03:04:05." + "123456"[:fsp] + "'"
             return "'03:04:06'"
     if profile == "epoch":
+        if dialect == "mysql" and base_t == "timestamp":
+            return "'1970-01-01 00:00:01'"
         return "'1970-01-01 00:00:00'"
     if profile == "far_future":
         return "'2038-01-19 03:14:07'"
@@ -568,6 +595,12 @@ def row_values(table, dialect, row, overrides=None, null_row=None):
             val = "NULL"
         else:
             val = literal(col["family"], col["sql_type"], dialect, row)
+        if dialect == "oracle" and col["family"] == "temporal" and val.startswith("'"):
+            obase = col["sql_type"].lower().split("(")[0].strip()
+            if obase == "date":
+                val = "DATE " + val
+            elif obase.startswith("timestamp") or obase in ("datetime",):
+                val = "TIMESTAMP " + val
         cols.append(sql_ident(dialect, name))
         vals.append(val)
     return f"INSERT INTO {{schema}}.{sql_ident(dialect, table['table'])} (" + ", ".join(cols) + ") VALUES (" + ", ".join(vals) + ")"
@@ -661,7 +694,7 @@ def eligible_external(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
-    if has_mssql_rowversion(table) or has_enum_set(table) or has_mssql_xml(table):
+    if has_mssql_rowversion(table) or has_enum_set(table) or has_mssql_xml(table) or has_oracle_interval(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -681,6 +714,7 @@ FLOW_OPS = {
     "update_only": ["update"],
     "delete_half": ["delete"],
     "insert_two": ["insert_two"],
+    "insert_three": ["insert_three"],
     "null_roundtrip": ["null_update"],
 }
 
@@ -710,6 +744,15 @@ def _is_time_only_col(col):
 
 def _mssql_awkward(col):
     return _is_datetime_col(col) or _is_uuid_col(col) or _is_time_only_col(col)
+
+
+def has_oracle_interval(table):
+    if table["dialect"] != "oracle":
+        return False
+    for col in table["columns"]:
+        if "interval" in col["sql_type"].lower():
+            return True
+    return False
 
 
 def has_mssql_xml(table):
@@ -744,6 +787,9 @@ def _mssql_col_expr(col, mode):
         if mode == "convert":
             return f"CONVERT(int, {name}) AS {name}"
         return name
+    if _base(col) == "date" and mode == "convert":
+        # go-mssqldb renders DATE as a time.Time string; compare ISO date text
+        return f"CONVERT(char(10), {name}, 23) AS {name}"
     return name
 
 
@@ -773,13 +819,19 @@ def build_queries(table):
         # unquoted lower-case identifiers are valid in both PostgreSQL and TiDB
         names = [c["name"] for c in table["columns"]]
         query = f"SELECT {', '.join(names)} FROM {tbl} ORDER BY {pk_order}"
-        bool_cols = [c for c in table["columns"] if c["family"] == "boolean" or _base(c) in ("bool", "boolean")]
+        def pg_src_expr(c):
+            base = _base(c)
+            name = c["name"]
+            if c["family"] == "boolean" or base in ("bool", "boolean"):
+                return f"CAST({name} AS int) AS {name}"
+            if base.startswith("timestamp") or base in ("timestamptz",):
+                return f"to_char({name}, 'YYYY-MM-DD HH24:MI:SS.US') AS {name}"
+            if base == "time" or base.startswith("time "):
+                return f"to_char({name}, 'HH24:MI:SS.US') AS {name}"
+            return name
+        exprs = [pg_src_expr(c) for c in table["columns"]]
         source_query = None
-        if bool_cols:
-            # pgx renders boolean as true/false; TiDB TINYINT(1) renders 1/0
-            bool_names = {c["name"] for c in bool_cols}
-            exprs = [f"CAST({c['name']} AS int) AS {c['name']}" if c["name"] in bool_names else c["name"]
-                     for c in table["columns"]]
+        if any(e != c["name"] for e, c in zip(exprs, table["columns"])):
             source_query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {pk_order}"
         return query, source_query, len(names)
     exprs = [sql_ident(dialect, c["name"]) for c in table["columns"]]
@@ -877,7 +929,13 @@ def export_table_cases(table, route_id, source):
                 return
             if col["name"] in pk and prof in ("null", "empty"):
                 return
-            val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
+            if dialect == "oracle" and prof == "empty":
+                # Oracle treats '' as NULL
+                if not col["nullable"] or col["name"] in pk:
+                    return
+                val = "NULL"
+            else:
+                val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
             probe_val = val[1:] if val.startswith("N'") else val
             setup[0] = row_values(table, dialect, 1, overrides={col["name"]: val})
             inc.append(row_values(table, dialect, rows + 1))
@@ -896,6 +954,14 @@ def export_table_cases(table, route_id, source):
                 probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}) + "
                          f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 2)})")
                 expect = "2"
+            elif opset == {"insert_three"}:
+                inc.append(row_values(table, dialect, rows + 1))
+                inc.append(row_values(table, dialect, rows + 2))
+                inc.append(row_values(table, dialect, rows + 3))
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 2)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 3)})")
+                expect = "3"
             elif "null_update" in opset:
                 nullable = [c for c in non_pk_cols if c["nullable"]]
                 if not nullable:
