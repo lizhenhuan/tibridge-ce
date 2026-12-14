@@ -26,6 +26,9 @@ TYPE_ARGS = re.compile(r"\(([^)]*)\)")
 def to_target_type(tidb_type, target):
     """Map a TiDB/MySQL type string to the target dialect column type."""
     t = " ".join(tidb_type.lower().split())
+    unsigned = "unsigned" in t
+    t = re.sub(r"\bunsigned\b", "", t)
+    t = " ".join(t.split())
     base = t.split("(")[0].strip()
     m = TYPE_ARGS.search(t)
     args = [a.strip() for a in m.group(1).split(",")] if m else []
@@ -37,9 +40,13 @@ def to_target_type(tidb_type, target):
             return default
 
     if base in ("tinyint", "smallint", "mediumint", "int", "integer", "bigint"):
-        if base == "tinyint" and args and num(0, 4) == 1:
+        if base == "tinyint" and args and num(0, 4) == 1 and not unsigned:
             # boolean-ish column
             return {"pg": "BOOLEAN", "mssql": "BIT", "oracle": "NUMBER(1)"}[target]
+        if unsigned:
+            if base == "bigint":
+                return {"pg": "NUMERIC(20,0)", "mssql": "DECIMAL(20,0)", "oracle": "NUMBER(20,0)"}[target]
+            return {"pg": "BIGINT", "mssql": "BIGINT", "oracle": "NUMBER(11,0)"}[target]
         width = {"tinyint": 3, "smallint": 5, "mediumint": 7, "int": 10, "integer": 10, "bigint": 19}[base]
         if target == "pg":
             return {"tinyint": "SMALLINT", "smallint": "SMALLINT", "mediumint": "INTEGER", "int": "INTEGER", "integer": "INTEGER", "bigint": "BIGINT"}[base]

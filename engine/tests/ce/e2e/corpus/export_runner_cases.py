@@ -53,38 +53,50 @@ def map_type(sql_type, family):
     t = " ".join(sql_type.lower().split())
     if not t:
         return None
-    # drop dialect noise that does not change the value domain
-    t = re.sub(r"\b(unsigned|signed|zerofill)\b", "", t).strip()
+    unsigned = "unsigned" in t
+    # drop dialect noise that does not change the value domain (keep UNSIGNED)
+    t = re.sub(r"\b(signed|zerofill)\b", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
     m = TYPE_ARGS.search(t)
     args = [a.strip() for a in m.group(1).split(",")] if m else []
     base = t.split("(")[0].strip().strip('[]"`')
+    base = re.sub(r"\s+unsigned$", "", base).strip()
 
     def num(i, default):
-        try:
-            return int(args[i]) if i < len(args) else default
-        except ValueError:
+        if i >= len(args):
             return default
+        match = re.match(r"\d+", args[i])
+        return int(match.group(0)) if match else default
 
+    suffix = " UNSIGNED" if unsigned else ""
     if base in ("tinyint", "bool", "boolean", "bit"):
         if base == "tinyint" and args:
-            return f"TINYINT({num(0, 4)})"
+            return f"TINYINT({num(0, 4)}){suffix}"
+        if base == "tinyint":
+            return f"TINYINT{suffix}"
         return "TINYINT(1)"
     if base == "smallint":
-        return "SMALLINT"
+        return f"SMALLINT{suffix}"
     if base == "mediumint":
-        return "MEDIUMINT"
-    if base in ("int", "integer", "int4", "serial"):
-        return "INT"
-    if base in ("bigint", "int8", "bigserial", "long"):
-        return "BIGINT"
+        return f"MEDIUMINT{suffix}"
+    if base == "serial":
+        return "BIGINT UNSIGNED"
+    if base in ("int", "integer", "int4"):
+        return f"INT{suffix}"
+    if base == "bigserial":
+        return "BIGINT UNSIGNED"
+    if base in ("bigint", "int8", "long"):
+        return f"BIGINT{suffix}"
     if base in ("decimal", "numeric", "dec", "number", "money", "smallmoney"):
         if base == "money" or base == "smallmoney":
             return "DECIMAL(19,4)"
+        if not args:
+            return "DECIMAL(65,30)"
         p = min(max(num(0, 18), 1), 65)
-        s = min(max(num(1, 0), 0), 30)
-        if p - s > 65:
+        scale = min(max(num(1, 0), 0), 30)
+        if p - scale > 65:
             p = 65
-        return f"DECIMAL({p},{s})"
+        return f"DECIMAL({p},{scale})"
     if base in ("float", "real"):
         return "FLOAT"
     if base in ("double", "double precision", "binary_float", "binary_double"):
@@ -99,6 +111,8 @@ def map_type(sql_type, family):
     if base in ("text", "tinytext", "mediumtext", "longtext", "clob", "nclob", "ntext", "citext"):
         return "LONGTEXT"
     if base in ("binary", "varbinary", "raw"):
+        if "max" in t:
+            return "LONGBLOB"
         return f"VARBINARY({min(max(num(0, 255), 1), 65535)})"
     if base in ("blob", "tinyblob", "mediumblob", "longblob", "bytea", "image", "bfile"):
         return "LONGBLOB"
@@ -168,9 +182,12 @@ def literal(family, sql_type, dialect, row, profile=None):
     if profile == "null":
         return "NULL"
     t = sql_type.lower()
+    unsigned = "unsigned" in t
     if profile == "zero":
         return "0"
     if profile == "min":
+        if unsigned:
+            return "0"
         if "tinyint" in t:
             return "-128"
         if "smallint" in t:
@@ -181,17 +198,28 @@ def literal(family, sql_type, dialect, row, profile=None):
             return "-1"
         return "-2147483648"
     if profile == "max":
+        if unsigned:
+            if "bigint" in t or "serial" in t:
+                return "18446744073709551615"
+            if "mediumint" in t:
+                return "16777215"
+            if "smallint" in t:
+                return "65535"
+            if "tinyint" in t:
+                return "255"
+            if "int" in t or "integer" in t:
+                return "4294967295"
         if "tinyint" in t:
             return "127"
         if "smallint" in t:
             return "32767"
-        if "bigint" in t:
+        if "bigint" in t or "serial" in t:
             return "9223372036854775807"
         if "decimal" in t or "numeric" in t or "number" in t:
             return "99999"
         return "2147483647"
     if profile == "negative":
-        return str(-row)
+        return "0" if unsigned else str(-row)
     if profile == "tiny":
         return "0.000001"
     if profile == "large":
@@ -609,9 +637,11 @@ def export_table_cases(table, route_id, source):
             "columns": len(table["columns"]),
             "expected_rows": rows,
         })
+    if source == "pg":
+        setup_stmt = f"ALTER TABLE {table_q} REPLICA IDENTITY FULL"
+        for case in out:
+            case["setup_sql"] = [setup_stmt] + list(case["setup_sql"])
     return out
-
-
 
 
 def extra_variant_cases(table, route_id, source, max_tables_state):
@@ -692,6 +722,10 @@ def extra_variant_cases(table, route_id, source, max_tables_state):
         "columns": len(table["columns"]),
         "expected_rows": rows,
     })
+    if source == "pg":
+        setup_stmt = f"ALTER TABLE {table_q} REPLICA IDENTITY FULL"
+        for case in out:
+            case["setup_sql"] = [setup_stmt] + list(case["setup_sql"])
     max_tables_state["count"] += 1
     max_tables_state["per_source"][source] = max_tables_state["per_source"].get(source, 0) + 1
     return out
