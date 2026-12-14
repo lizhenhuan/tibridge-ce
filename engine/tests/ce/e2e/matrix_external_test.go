@@ -32,6 +32,28 @@ type externalMatrixCase struct {
 	Query          string   `json:"query"`
 	Columns        int      `json:"columns"`
 	ExpectedRows   int      `json:"expected_rows"`
+	// KillAfterRows makes the runner SIGKILL the applier once the target holds
+	// at least this many rows of the snapshot, then restart it from its
+	// checkpoint. It emulates a crash during the initial snapshot.
+	KillAfterRows int `json:"kill_after_rows,omitempty"`
+	// DDLAfterSnapshot runs schema changes after the snapshot and before the
+	// incremental statements. Each entry applies to the target first, then the
+	// source, matching an operator who prepares the target before the source
+	// changes.
+	DDLAfterSnapshot []externalDDL `json:"ddl_after_snapshot,omitempty"`
+	// DDLExpectStop asserts the capture stops on the schema drift instead of
+	// silently diverging; the runner then compares the pre-DDL rows only.
+	DDLExpectStop bool `json:"ddl_expect_stop,omitempty"`
+	// PreDDLQuery selects the rows and columns that existed before the DDL; it
+	// must filter out rows inserted after it.
+	PreDDLQuery   string `json:"pre_ddl_query,omitempty"`
+	PreDDLColumns int    `json:"pre_ddl_columns,omitempty"`
+}
+
+// externalDDL is one schema change of the DDL variants.
+type externalDDL struct {
+	Target string `json:"target,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 type externalMatrixFile struct {
@@ -148,12 +170,13 @@ func TestExternalMatrixCases(t *testing.T) {
 			started := time.Now()
 			err := runExternalCase(ctx, project, target, c, ports)
 			report := map[string]any{
-				"case_id":       c.CaseID,
-				"source":        c.Source,
-				"target":        c.Target,
-				"table":         c.Table,
-				"expected_rows": c.ExpectedRows,
-				"duration_ms":   time.Since(started).Milliseconds(),
+				"case_id":         c.CaseID,
+				"source":          c.Source,
+				"target":          c.Target,
+				"table":           c.Table,
+				"expected_rows":   c.ExpectedRows,
+				"kill_after_rows": c.KillAfterRows,
+				"duration_ms":     time.Since(started).Milliseconds(),
 			}
 			if err != nil {
 				failed++
@@ -251,16 +274,30 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		}
 	}
 
-	handle, err := startOrdinaryDialect(ctx, lab, DialectSpec{
+	spec := DialectSpec{
 		Source: c.Source, SourcePort: sourcePort, SourceDatabase: sourceDatabase,
 		Target: c.Target, TargetPort: ports.tidb, TargetPassword: "",
 		SourceTable: schema + "." + c.Table, TargetTable: schema + "." + c.Table,
 		Applier: safeName(c.CaseID),
-	})
+	}
+	handle, err := startOrdinaryDialect(ctx, lab, spec)
 	if err != nil {
 		return fmt.Errorf("start applier: %w", err)
 	}
-	defer handle.Stop()
+	// Capture the variable, not the first handle: the crash path replaces it.
+	defer func() { handle.Stop() }()
+	if c.KillAfterRows > 0 {
+		// Kill as soon as enough snapshot rows landed, then resume from the
+		// checkpoint; the final row-by-row comparison proves the restart
+		// neither lost nor duplicated a row.
+		if err := waitAtLeast(ctx, target, countQuery(schema, c.Table), c.KillAfterRows, 5*time.Minute); err != nil {
+			return fmt.Errorf("crash point: %w", err)
+		}
+		handle.Stop()
+		if handle, err = startOrdinaryDialect(ctx, lab, spec); err != nil {
+			return fmt.Errorf("restart applier: %w", err)
+		}
+	}
 	// expected_rows is the snapshot row count; a negative value keeps the
 	// legacy default because the contract may omit the field.
 	rows := c.ExpectedRows
@@ -272,13 +309,40 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 			return fmt.Errorf("snapshot: %w", err)
 		}
 	}
+	var preDDLSource, preDDLTarget Table
+	if len(c.DDLAfterSnapshot) > 0 {
+		if c.DDLExpectStop {
+			if c.PreDDLQuery == "" || c.PreDDLColumns <= 0 {
+				return fmt.Errorf("ddl_expect_stop needs pre_ddl_query and pre_ddl_columns")
+			}
+			var err error
+			if preDDLSource, err = Snapshot(ctx, source, replace(c.PreDDLQuery), c.PreDDLColumns); err != nil {
+				return fmt.Errorf("pre-ddl snapshot source: %w", err)
+			}
+			if preDDLTarget, err = Snapshot(ctx, target, replace(targetQueryFor(c.Source, c.PreDDLQuery)), c.PreDDLColumns); err != nil {
+				return fmt.Errorf("pre-ddl snapshot target: %w", err)
+			}
+		}
+		for _, ddl := range c.DDLAfterSnapshot {
+			if ddl.Target != "" {
+				if _, err := target.ExecContext(ctx, replace(ddl.Target)); err != nil {
+					return fmt.Errorf("target ddl: %w", err)
+				}
+			}
+			if ddl.Source != "" {
+				if _, err := source.ExecContext(ctx, replace(ddl.Source)); err != nil {
+					return fmt.Errorf("source ddl: %w", err)
+				}
+			}
+		}
+	}
 	if len(c.IncrementalSQL) > 0 {
 		for _, stmt := range c.IncrementalSQL {
 			if _, err := source.ExecContext(ctx, replace(stmt)); err != nil {
 				return fmt.Errorf("incremental: %w", err)
 			}
 		}
-		if c.ProbeQuery != "" {
+		if c.ProbeQuery != "" && !c.DDLExpectStop {
 			probe := replace(targetQueryFor(c.Source, c.ProbeQuery))
 			if err := waitUntil(ctx, 5*time.Minute, func() error {
 				var got string
@@ -293,6 +357,19 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 				return fmt.Errorf("incremental did not converge: %w", err)
 			}
 		}
+	}
+	if c.DDLExpectStop {
+		exitCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		handle.WaitExit(exitCtx)
+		stopped := exitCtx.Err() == nil
+		cancel()
+		if !stopped {
+			return fmt.Errorf("capture kept running after ddl, want it to stop on schema drift")
+		}
+		if _, err := AssertConsistent(c.CaseID+"-pre-ddl", preDDLSource, preDDLTarget); err != nil {
+			return err
+		}
+		return nil
 	}
 
 	src, err := Snapshot(ctx, source, replace(c.Query), c.Columns)
@@ -328,6 +405,21 @@ func targetQueryFor(source, query string) string {
 
 func countQuery(schema, table string) string {
 	return "SELECT COUNT(*) FROM `" + schema + "`.`" + table + "`"
+}
+
+// waitAtLeast waits until the query returns at least want, unlike waitRows
+// which needs an exact count: a snapshot can finish between polls.
+func waitAtLeast(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration) error {
+	var last int
+	return waitUntilEvery(ctx, timeout, 500*time.Millisecond, func() error {
+		if err := db.QueryRowContext(ctx, query).Scan(&last); err != nil {
+			return err
+		}
+		if last >= want {
+			return nil
+		}
+		return fmt.Errorf("waiting for at least %d rows, last saw %d", want, last)
+	})
 }
 
 // dropMSSQLCase removes the capture instance before the table, then the empty

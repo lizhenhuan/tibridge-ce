@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -595,27 +596,42 @@ func scalarSQL(ctx context.Context, db *sql.DB, query string) (string, error) {
 // the snapshot to stream changes, so the caller starts it, polls the target,
 // applies DML, then calls Stop.
 type SyncHandle struct {
-	cmd    *exec.Cmd
-	file   *os.File
-	done   chan error
-	Log    string
-	Checks []string
+	cmd     *exec.Cmd
+	file    *os.File
+	done    chan error
+	stop    sync.Once
+	exitErr error
+	Log     string
+	Checks  []string
 }
 
-// Stop kills the applier and waits for it to exit.
+// WaitExit waits until the applier exits by itself and returns its error.
+func (h *SyncHandle) WaitExit(ctx context.Context) error {
+	select {
+	case <-h.done:
+		return h.exitErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Stop kills the applier and waits for it to exit. It is idempotent so a
+// scenario can crash the applier on purpose and still defer Stop.
 func (h *SyncHandle) Stop() {
-	if h.cmd != nil && h.cmd.Process != nil {
-		_ = h.cmd.Process.Kill()
-	}
-	if h.done != nil {
-		select {
-		case <-h.done:
-		case <-time.After(20 * time.Second):
+	h.stop.Do(func() {
+		if h.cmd != nil && h.cmd.Process != nil {
+			_ = h.cmd.Process.Kill()
 		}
-	}
-	if h.file != nil {
-		_ = h.file.Close()
-	}
+		if h.done != nil {
+			select {
+			case <-h.done:
+			case <-time.After(20 * time.Second):
+			}
+		}
+		if h.file != nil {
+			_ = h.file.Close()
+		}
+	})
 }
 
 // buildDialectCommand assembles the applier command for a source dialect.
@@ -719,8 +735,11 @@ func startOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (
 		_ = logFile.Close()
 		return nil, fmt.Errorf("start cdc-source %s sync: %w", spec.Source, err)
 	}
-	handle := &SyncHandle{cmd: command, file: logFile, done: make(chan error, 1), Log: logPath,
+	handle := &SyncHandle{cmd: command, file: logFile, done: make(chan error), Log: logPath,
 		Checks: []string{"ordinary-table snapshot into " + spec.Target}}
-	go func() { handle.done <- command.Wait() }()
+	go func() {
+		handle.exitErr = command.Wait()
+		close(handle.done)
+	}()
 	return handle, nil
 }
