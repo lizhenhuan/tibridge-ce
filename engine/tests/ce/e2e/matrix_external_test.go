@@ -70,9 +70,10 @@ const mssqlCorpusDatabase = "corpus_e2e"
 
 // externalLabPorts are the loopback ports the external runner needs.
 type externalLabPorts struct {
-	mysql string
-	tidb  string
-	mssql string
+	mysql  string
+	tidb   string
+	mssql  string
+	oracle string
 }
 
 // TestExternalMatrixCases runs a generated case list on a long-lived lab. The
@@ -100,13 +101,15 @@ func TestExternalMatrixCases(t *testing.T) {
 
 	services := []string{"mysql", "tidb"}
 	profiles := []string{"tidb"}
-	var needPG, needMSSQL bool
+	var needPG, needMSSQL, needOracle bool
 	for _, c := range list.Cases {
 		switch c.Source {
 		case "pg":
 			needPG = true
 		case "mssql":
 			needMSSQL = true
+		case "oracle":
+			needOracle = true
 		}
 	}
 	if needPG {
@@ -115,6 +118,10 @@ func TestExternalMatrixCases(t *testing.T) {
 	if needMSSQL {
 		services = append(services, "mssql")
 		profiles = append(profiles, "mssql")
+	}
+	if needOracle {
+		services = append(services, "oracle")
+		profiles = append(profiles, "oracle")
 	}
 	project := &Compose{t: t, project: lab.project + "-ext", file: lab.file, password: lab.password,
 		results: filepath.Join(lab.results, "external")}
@@ -149,6 +156,15 @@ func TestExternalMatrixCases(t *testing.T) {
 		}
 		admin.Close()
 	}
+	var ora *oracleLab
+	if needOracle {
+		if ports.oracle, err = project.Port(ctx, "oracle", 1521); err != nil {
+			t.Fatalf("oracle port: %v", err)
+		}
+		if ora, err = prepareOracleLab(ctx, project, ports.oracle, project.results); err != nil {
+			t.Fatalf("prepare oracle lab: %v", err)
+		}
+	}
 	target, err := project.MySQLPortAs(ctx, ports.tidb, "", "")
 	if err != nil {
 		t.Fatalf("connect tidb: %v", err)
@@ -159,7 +175,7 @@ func TestExternalMatrixCases(t *testing.T) {
 	for index := range list.Cases {
 		c := list.Cases[index]
 		t.Run(c.CaseID, func(t *testing.T) {
-			if c.Source != "mysql" && c.Source != "pg" && c.Source != "mssql" {
+			if c.Source != "mysql" && c.Source != "pg" && c.Source != "mssql" && c.Source != "oracle" {
 				skipped++
 				t.Skipf("source %s is not wired into the external runner yet", c.Source)
 			}
@@ -168,7 +184,7 @@ func TestExternalMatrixCases(t *testing.T) {
 				t.Skipf("target %s is not wired into the external runner yet", c.Target)
 			}
 			started := time.Now()
-			err := runExternalCase(ctx, project, target, c, ports)
+			err := runExternalCase(ctx, project, target, c, ports, ora)
 			report := map[string]any{
 				"case_id":         c.CaseID,
 				"source":          c.Source,
@@ -195,20 +211,29 @@ func TestExternalMatrixCases(t *testing.T) {
 }
 
 func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c externalMatrixCase,
-	ports externalLabPorts) error {
+	ports externalLabPorts, ora *oracleLab) error {
 	schema := "mx_" + randomHex(6)
+	sourceSchema := schema
 	replace := func(s string) string { return strings.ReplaceAll(s, "{schema}", schema) }
+	sourceReplace := replace
 
 	var source *sql.DB
+	var sourceExec func(context.Context, string) error
 	var cleanup func()
 	var sourcePort string
 	var sourceDatabase string
+	var oracleOwner string
+	var oracleTableName string
 	switch c.Source {
 	case "mysql":
 		var err error
 		source, err = lab.MySQLPortAs(ctx, ports.mysql, "", lab.password)
 		if err != nil {
 			return fmt.Errorf("connect mysql source: %w", err)
+		}
+		sourceExec = func(ctx context.Context, stmt string) error {
+			_, err := source.ExecContext(ctx, stmt)
+			return err
 		}
 		sourcePort = ports.mysql
 		if _, err := source.ExecContext(ctx, "CREATE DATABASE "+schema); err != nil {
@@ -227,6 +252,10 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		if err != nil {
 			return fmt.Errorf("connect pg source: %w", err)
 		}
+		sourceExec = func(ctx context.Context, stmt string) error {
+			_, err := source.ExecContext(ctx, stmt)
+			return err
+		}
 		sourcePort = pgPort
 		sourceDatabase = labPostgresDatabase
 		if _, err := source.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
@@ -242,6 +271,10 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		if err != nil {
 			return fmt.Errorf("connect mssql source: %w", err)
 		}
+		sourceExec = func(ctx context.Context, stmt string) error {
+			_, err := source.ExecContext(ctx, stmt)
+			return err
+		}
 		sourcePort = ports.mssql
 		sourceDatabase = mssqlCorpusDatabase
 		if _, err := source.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
@@ -249,12 +282,31 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 			return fmt.Errorf("create source schema: %w", err)
 		}
 		cleanup = func() { dropMSSQLCase(source, schema, c.Table) }
+	case "oracle":
+		if ora == nil {
+			return fmt.Errorf("oracle source needs a prepared oracle lab")
+		}
+		sourcePort = ora.port
+		oracleOwner = oracleCaseOwner(schema)
+		sourceSchema = oracleOwner
+		sourceReplace = func(s string) string { return strings.ReplaceAll(s, "{schema}", oracleOwner) }
+		_, oracleTableName, _ = oracleTableRefs(sourceReplace(c.SourceDDL))
+		if err := oracleCreateOwner(ctx, lab, oracleOwner); err != nil {
+			return fmt.Errorf("create oracle owner: %w", err)
+		}
+		sourceExec = func(ctx context.Context, stmt string) error {
+			_, err := oracleRunSQL(ctx, lab, true, stmt)
+			return err
+		}
+		cleanup = func() { oracleDropOwner(lab, oracleOwner) }
 	}
 	defer func() {
 		if cleanup != nil {
 			cleanup()
 		}
-		source.Close()
+		if source != nil {
+			source.Close()
+		}
 	}()
 
 	if _, err := target.ExecContext(ctx, "CREATE DATABASE "+schema); err != nil {
@@ -262,23 +314,39 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 	}
 	defer func() { _, _ = target.ExecContext(context.Background(), "DROP DATABASE "+schema) }()
 
-	if _, err := source.ExecContext(ctx, replace(c.SourceDDL)); err != nil {
+	sourceDDL := sourceReplace(c.SourceDDL)
+	if err := sourceExec(ctx, sourceDDL); err != nil {
 		return fmt.Errorf("source ddl: %w", err)
+	}
+	if c.Source == "oracle" {
+		// LogMiner emits a full row image only with full-column supplemental
+		// logging on the table, as the Oracle route test does.
+		if err := oracleSupplemental(ctx, lab, sourceDDL); err != nil {
+			return fmt.Errorf("supplemental logging: %w", err)
+		}
 	}
 	if _, err := target.ExecContext(ctx, replace(c.TargetDDL)); err != nil {
 		return fmt.Errorf("target ddl: %w", err)
 	}
 	for _, stmt := range c.SetupSQL {
-		if _, err := source.ExecContext(ctx, replace(stmt)); err != nil {
+		if err := sourceExec(ctx, sourceReplace(stmt)); err != nil {
 			return fmt.Errorf("setup: %w", err)
 		}
 	}
 
+	sourceTable := sourceSchema + "." + c.Table
+	if c.Source == "oracle" {
+		sourceTable = oraclePDB + "." + oracleOwner + "." + oracleTableName
+	}
 	spec := DialectSpec{
 		Source: c.Source, SourcePort: sourcePort, SourceDatabase: sourceDatabase,
 		Target: c.Target, TargetPort: ports.tidb, TargetPassword: "",
-		SourceTable: schema + "." + c.Table, TargetTable: schema + "." + c.Table,
+		SourceTable: sourceTable, TargetTable: schema + "." + c.Table,
 		Applier: safeName(c.CaseID),
+	}
+	if c.Source == "oracle" {
+		spec.SourceUser = ora.captureUser
+		spec.SourcePasswordFile = ora.passwordFile
 	}
 	handle, err := startOrdinaryDialect(ctx, lab, spec)
 	if err != nil {
@@ -312,11 +380,14 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 	var preDDLSource, preDDLTarget Table
 	if len(c.DDLAfterSnapshot) > 0 {
 		if c.DDLExpectStop {
+			if c.Source == "oracle" {
+				return fmt.Errorf("ddl_expect_stop is not wired for oracle until the corpus exports it")
+			}
 			if c.PreDDLQuery == "" || c.PreDDLColumns <= 0 {
 				return fmt.Errorf("ddl_expect_stop needs pre_ddl_query and pre_ddl_columns")
 			}
 			var err error
-			if preDDLSource, err = Snapshot(ctx, source, replace(c.PreDDLQuery), c.PreDDLColumns); err != nil {
+			if preDDLSource, err = Snapshot(ctx, source, sourceReplace(c.PreDDLQuery), c.PreDDLColumns); err != nil {
 				return fmt.Errorf("pre-ddl snapshot source: %w", err)
 			}
 			if preDDLTarget, err = Snapshot(ctx, target, replace(targetQueryFor(c.Source, c.PreDDLQuery)), c.PreDDLColumns); err != nil {
@@ -330,7 +401,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 				}
 			}
 			if ddl.Source != "" {
-				if _, err := source.ExecContext(ctx, replace(ddl.Source)); err != nil {
+				if err := sourceExec(ctx, sourceReplace(ddl.Source)); err != nil {
 					return fmt.Errorf("source ddl: %w", err)
 				}
 			}
@@ -338,7 +409,7 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 	}
 	if len(c.IncrementalSQL) > 0 {
 		for _, stmt := range c.IncrementalSQL {
-			if _, err := source.ExecContext(ctx, replace(stmt)); err != nil {
+			if err := sourceExec(ctx, sourceReplace(stmt)); err != nil {
 				return fmt.Errorf("incremental: %w", err)
 			}
 		}
@@ -372,7 +443,15 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 		return nil
 	}
 
-	src, err := Snapshot(ctx, source, replace(c.Query), c.Columns)
+	if c.Source == "oracle" {
+		// No Go Oracle client: compare source and target through the engine.
+		if err := oracleCompare(ctx, lab, spec, ports.tidb); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	src, err := Snapshot(ctx, source, sourceReplace(c.Query), c.Columns)
 	if err != nil {
 		return fmt.Errorf("snapshot source: %w", err)
 	}

@@ -349,12 +349,16 @@ type DialectSpec struct {
 	Source         string
 	SourcePort     string
 	SourceDatabase string
-	Target         string
-	TargetPort     string
-	TargetPassword string
-	SourceTable    string
-	TargetTable    string
-	Applier        string
+	// SourceUser and SourcePasswordFile override the source login for engines
+	// whose capture account is not the lab superuser (Oracle).
+	SourceUser         string
+	SourcePasswordFile string
+	Target             string
+	TargetPort         string
+	TargetPassword     string
+	SourceTable        string
+	TargetTable        string
+	Applier            string
 }
 
 // syncOrdinaryDialect runs `cdc-source <source> sync` into the resolved target
@@ -638,7 +642,9 @@ func (h *SyncHandle) Stop() {
 // Keep every flag in exactly one place so a change cannot miss a route.
 func buildDialectCommand(ctx context.Context, lab *Compose, spec DialectSpec) (*exec.Cmd, *os.File, string, error) {
 	passwordFile := filepath.Join(lab.results, "password")
-	if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
+	if spec.SourcePasswordFile != "" {
+		passwordFile = spec.SourcePasswordFile
+	} else if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
 		return nil, nil, "", err
 	}
 	mapping := filepath.Join(lab.results, "mapping-"+spec.Applier+".json")
@@ -712,6 +718,19 @@ func buildDialectCommand(ctx context.Context, lab *Compose, spec DialectSpec) (*
 			"--checkpoint-schema", trimSchema(spec.TargetTable),
 			"--checkpoint-interval", "500ms"}
 		sinkEnv = "MSSQL_APPLIER_SINK_URI="
+	case "oracle":
+		args = []string{"oracle", "sync",
+			"--source", "logminer", "--oracle-flashback", "on",
+			"--oracle-address", "127.0.0.1:" + spec.SourcePort,
+			"--oracle-service", "FREE", "--oracle-pdb", "FREEPDB1",
+			"--oracle-user", spec.SourceUser,
+			"--oracle-password-file", passwordFile,
+			"--mapping", mapping,
+			"--applier-name", spec.Applier,
+			"--source-id", "oracle:" + spec.Applier,
+			"--checkpoint-schema", trimSchema(spec.TargetTable),
+			"--checkpoint-interval", "500ms"}
+		sinkEnv = "ORACLE_APPLIER_SINK_URI="
 	default:
 		_ = logFile.Close()
 		return nil, nil, "", fmt.Errorf("buildDialectCommand: source %q not wired yet", spec.Source)

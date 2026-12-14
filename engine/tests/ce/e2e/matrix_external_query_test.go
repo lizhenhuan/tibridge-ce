@@ -24,3 +24,25 @@ func TestTargetQueryFor(t *testing.T) {
 		t.Errorf("countQuery: got %q, want %q", got, want)
 	}
 }
+
+// TestOracleTableRefs pins how the runner finds the table a DDL created: the
+// ALTER must keep the quoted form, while the mapping uses the stored name.
+func TestOracleTableRefs(t *testing.T) {
+	cases := []struct{ ddl, ref, name string }{
+		{"CREATE TABLE MX_AB12.\"invoiceline\" (\n  \"invoicelineid\" NUMBER NOT NULL)", `MX_AB12."invoiceline"`, "invoiceline"},
+		{"create table MX_AB12.jobs (job_id NUMBER)", "MX_AB12.jobs", "jobs"},
+		{"CREATE TABLE IF NOT EXISTS MX_AB12.\"MixedCase\" (id NUMBER)", `MX_AB12."MixedCase"`, "MixedCase"},
+	}
+	for _, c := range cases {
+		ref, name, err := oracleTableRefs(c.ddl)
+		if err != nil {
+			t.Fatalf("%q: %v", c.ddl, err)
+		}
+		if ref != c.ref || name != c.name {
+			t.Errorf("%q: ref=%q name=%q, want ref=%q name=%q", c.ddl, ref, name, c.ref, c.name)
+		}
+	}
+	if _, _, err := oracleTableRefs("ALTER TABLE t ADD COLUMN x NUMBER"); err == nil {
+		t.Error("a DDL without CREATE TABLE must be rejected")
+	}
+}
