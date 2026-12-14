@@ -109,15 +109,15 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 每条都覆盖：1024 行全量 → 增量 INSERT/UPDATE/DELETE → 停采/重启追平 → 目标制造缺失与错值 → 比对检出 → 修复 → 独立复验，最终逐行一致。
 
-### 5.2 反向 3 条（后续 PR）
+### 5.2 反向 3 条（已实库验证并合入）
 
-| 路由 | 状态 |
-| --- | --- |
-| TiDB → PostgreSQL | ✅ 231 已验证（PASS 35.7s），patch 随反向 PR 合入 |
-| TiDB → SQL Server | ✅ 231 已验证（PASS 59.7s），patch 随反向 PR 合入 |
-| TiDB → Oracle | 进行中，随反向 PR 合入 |
+| 路由 | 结果 | 目标版本 |
+| --- | --- | --- |
+| TiDB → PostgreSQL | ✅ PASS 35.7s | PostgreSQL 16.16 |
+| TiDB → SQL Server | ✅ PASS 50.9s | SQL Server 2022 16.0.4335.5 |
+| TiDB → Oracle | ✅ PASS 77.4s | Oracle AI Database 26ai Free 23.26.4.0.0 |
 
-**当前分支包含正向 4 条与矩阵；反向路由在独立 PR 中提交**，以免把「已验证」与「已合入」混为一谈。反向采用「真 PD+TiKV+TiDB 源 + 固定快照 TSO + 原生 changefeed」，目标预建空表，逐行比对；与正向共用同一套逐行一致性断言（`AssertConsistent`）。
+反向采用「真 PD+TiKV+TiDB 源 + 固定快照 TSO + 原生 changefeed」，目标预建空表，增量 UPDATE/DELETE/INSERT 三探针收敛后逐行比对；与正向共用同一套一致性断言（`AssertConsistent`）。Oracle 的标识符折叠为大写，源查询用 `AS ID/AS NOTE` 对齐列名。
 
 ### 5.3 故障场景
 
@@ -151,7 +151,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 | Engine `go test -short ./pkg/...` | **60 包全 ok** |
 | 矩阵自检 | 3 源 / 60 类型 / 324 用例 |
 | 正向端到端 | **4/4 实库通过** |
-| 反向端到端 | **2/3 实库通过**（Oracle 进行中） |
+| 反向端到端 | **3/3 实库通过**（PG 35.7s、SQL Server 50.9s、Oracle 77.4s） |
 
 ## 8. 已知限制
 
@@ -162,8 +162,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 ## 9. 后续路线
 
-1. 完成 TiDB→Oracle 反向路由，三条反向一起收口；
-2. 把矩阵执行器接到四条正向路由，按 `case_id` 输出逐值差异；
+1. 反向 3 条已全部实库跑通；后续把矩阵执行器接到正反向路由，按 `case_id` 输出逐值差异；
 3. `test-engine` 收敛到 `./...`，并补齐剩余的集成用例隔离；
 4. 把实库矩阵纳入夜间 CI（231 或专用 runner）。
 
@@ -171,7 +170,7 @@ TiDB → PostgreSQL / Oracle / SQL Server，按 `COMPATIBILITY.md` 的「预建�
 
 **PR 基线是上游 `main` 与 fork `main` 共同的 HEAD `c26ed69`（作者 fuyue，内容是 MySQL 5.7 一致性快照与 resync 修复）。** 两条 main 都已包含该提交，因此 PR 范围是 `c26ed69..HEAD`，可以直接向上游 `motease/tibridge-ce` 提交。
 
-- `c26ed69..HEAD`：**31 个 commit，112 个文件，+18783 / −11**；
+- `c26ed69..HEAD`：**34 个 commit，111 个文件，+18603 / −11**（以 `git diff --stat c26ed69..HEAD` 为准）；
 - 其中**业务源码只有 1 处**：`web/frontend/src/components/SyncPanel.vue` 12 行（见 10.1），其余为测试、Makefile、文档；
 - `c26ed69` 本身是**已在 main 上的产品提交**，不属于本 PR 的改动；
 - 服务端产品修复拆在独立分支 `fix/mssql-cdc-enable-retry`（SQL Server CDC 14258 重试）。
