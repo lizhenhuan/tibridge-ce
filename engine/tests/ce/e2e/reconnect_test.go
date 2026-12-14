@@ -146,22 +146,16 @@ func TestE2ECrashRestartKeepsTargetExact(t *testing.T) {
 }
 
 func waitRows(ctx context.Context, db *sql.DB, query string, want int, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
 	var last int
-	for time.Now().Before(deadline) {
+	return waitUntil(ctx, timeout, func() error {
 		if err := db.QueryRowContext(ctx, query).Scan(&last); err != nil {
 			return err
 		}
 		if last == want {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	return fmt.Errorf("timed out waiting for %d rows, last saw %d", want, last)
+		return fmt.Errorf("waiting for %d rows, last saw %d", want, last)
+	})
 }
 
 // checkpointSequence reads the commit_seq column the engine persists, so the

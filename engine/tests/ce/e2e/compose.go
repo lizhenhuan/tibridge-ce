@@ -175,7 +175,7 @@ func (c *Compose) probeReady(ctx context.Context, service string) error {
 		_, err := c.Run(ctx, "exec", "-T", "mysql", "mysql", "-htidb", "-P4000", "-uroot", "-NB", "-e", "SELECT 1")
 		return err
 	default:
-		return nil
+		return fmt.Errorf("no readiness probe for service %q", service)
 	}
 }
 
@@ -332,65 +332,6 @@ type DialectSpec struct {
 // endpoint. Unlike syncOrdinaryTable it does not assume the mysql service is
 // the sink: TiDB targets use their own published 4000 port (root has no
 // password there), so the assertion can prove the sink really is TiDB.
-func syncOrdinaryDialect(ctx context.Context, lab *Compose, spec DialectSpec) (RunReport, error) {
-	lab.t.Helper()
-	if spec.Source != "mysql" {
-		return RunReport{}, fmt.Errorf("syncOrdinaryDialect: source %q not wired yet", spec.Source)
-	}
-	passwordFile := filepath.Join(lab.results, "password")
-	if err := os.WriteFile(passwordFile, []byte(lab.password), 0o600); err != nil {
-		return RunReport{}, err
-	}
-	mapping := filepath.Join(lab.results, "mapping-"+spec.Applier+".json")
-	body, err := json.Marshal(map[string]any{
-		"tables": []map[string]string{{
-			"source":        spec.SourceTable,
-			"target_schema": trimSchema(spec.TargetTable),
-			"target_table":  trimTable(spec.TargetTable),
-		}},
-	})
-	if err != nil {
-		return RunReport{}, err
-	}
-	if err := os.WriteFile(mapping, body, 0o600); err != nil {
-		return RunReport{}, err
-	}
-	binary := os.Getenv(envBinary)
-	if binary == "" {
-		return RunReport{}, fmt.Errorf("%s must point at the cdc-source binary", envBinary)
-	}
-	logPath := filepath.Join(lab.results, "sync-"+spec.Applier+".log")
-	logFile, err := os.Create(logPath)
-	if err != nil {
-		return RunReport{}, err
-	}
-	defer logFile.Close()
-	sinkURI := fmt.Sprintf("mysql://root:%s@127.0.0.1:%s/?time-zone=UTC", spec.TargetPassword, spec.TargetPort)
-	command := exec.CommandContext(ctx, binary, "mysql", "sync",
-		"--mysql-address", "127.0.0.1:"+spec.SourcePort,
-		"--mysql-user", "root",
-		"--mysql-password-file", passwordFile,
-		"--mysql-consistent-snapshot",
-		"--mapping", mapping,
-		"--applier-name", spec.Applier,
-		"--source-id", "mysql:"+spec.Applier,
-		"--checkpoint-schema", trimSchema(spec.TargetTable),
-		"--checkpoint-interval", "500ms",
-	)
-	command.Env = append(os.Environ(), "MYSQL_APPLIER_SINK_URI="+sinkURI)
-	command.Stdout = logFile
-	command.Stderr = logFile
-	report := RunReport{Log: logPath, Checks: []string{"ordinary-table snapshot into " + spec.Target}}
-	if err := command.Run(); err != nil {
-		var exit *exec.ExitError
-		if asExitError(err, &exit) {
-			report.ExitCode = exit.ExitCode()
-		}
-		return report, fmt.Errorf("cdc-source mysql sync exited: %w (log %s)", err, logPath)
-	}
-	return report, nil
-}
-
 // MySQL opens a MySQL-protocol client to the lab's mysql service on its
 // resolved loopback port.
 func (c *Compose) MySQL(ctx context.Context, database string) (*sql.DB, error) {

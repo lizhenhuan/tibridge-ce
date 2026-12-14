@@ -176,7 +176,11 @@ func TestMSSQLToolEnablesCDCWithoutPreEnable(t *testing.T) {
 		if time.Now().After(snapshotDeadline) {
 			t.Fatalf("timed out waiting for the 1024-row snapshot; log %s", logPath)
 		}
-		time.Sleep(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for snapshot: %v", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
 	}
 
 	// Incremental change after the engine enabled CDC.
