@@ -536,6 +536,11 @@ func (p *applierProcess) Stop() error {
 // MSSQLPort opens a SQL Server client on an explicit loopback port.
 func (c *Compose) MSSQLPort(ctx context.Context, port, database string) (*sql.DB, error) {
 	c.t.Helper()
+	if database == "" {
+		// An empty database makes the driver fall back to the login default
+		// (usually master), which silently connects to the wrong database.
+		return nil, fmt.Errorf("MSSQLPort: database must not be empty")
+	}
 	u := url.URL{
 		Scheme:   "sqlserver",
 		User:     url.UserPassword("sa", c.password),
