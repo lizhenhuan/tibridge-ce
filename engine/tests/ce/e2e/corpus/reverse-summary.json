@@ -1,19 +1,19 @@
 {
   "provisional": true,
-  "total_cases": 6504,
+  "total_cases": 6528,
   "by_target": {
-    "pg": 2184,
-    "mssql": 2184,
-    "oracle": 2136
+    "pg": 2192,
+    "mssql": 2192,
+    "oracle": 2144
   },
   "by_kind": {
-    "flow": 4065,
-    "schema": 813,
-    "variant": 1626
+    "flow": 4080,
+    "schema": 816,
+    "variant": 1632
   },
   "skipped_tables": {
-    "pg": 91,
-    "mssql": 91,
-    "oracle": 97
+    "pg": 90,
+    "mssql": 90,
+    "oracle": 96
   }
 }

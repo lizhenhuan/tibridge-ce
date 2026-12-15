@@ -10,24 +10,24 @@
     "tidb2mssql",
     "tidb2oracle"
   ],
-  "total_cases": 79474,
+  "total_cases": 80918,
   "by_kind": {
     "schema": 1444,
     "value": 49150,
-    "flow": 21660,
+    "flow": 23104,
     "variant": 7220
   },
   "by_route": {
-    "mssql2tidb": 5059,
-    "mysql2tidb": 9557,
-    "oracle2tidb": 2871,
-    "pg2tidb": 1807,
-    "tidb2mssql": 20060,
-    "tidb2oracle": 20060,
-    "tidb2pg": 20060
+    "mssql2tidb": 5154,
+    "mysql2tidb": 9735,
+    "oracle2tidb": 2916,
+    "pg2tidb": 1841,
+    "tidb2mssql": 20424,
+    "tidb2oracle": 20424,
+    "tidb2pg": 20424
   },
   "by_priority": {
-    "P0": 11552,
+    "P0": 12996,
     "P1": 53482,
     "P2": 14440
   },

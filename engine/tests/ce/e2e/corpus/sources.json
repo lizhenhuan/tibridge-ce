@@ -16,7 +16,7 @@
       },
       {
         "table": "address",
-        "reason": "no_tidb_mapping:spatiallocation:[geography]"
+        "reason": "spatial_unsupported"
       },
       {
         "table": "awbuildversion",
@@ -505,7 +505,12 @@
     "license": "Apache-2.0",
     "url": "https://github.com/apache/flink-cdc@53c2fb97/flink-cdc-connect/flink-cdc-source-connectors/flink-connector-postgres-cdc/src/test/resources/ddl/column_type_test.sql",
     "tables": 1,
-    "expected_unsupported": []
+    "expected_unsupported": [
+      {
+        "table": "full_types",
+        "reason": "spatial_unsupported"
+      }
+    ]
   },
   {
     "id": "flinkcdc_postgres_cdc_customer",

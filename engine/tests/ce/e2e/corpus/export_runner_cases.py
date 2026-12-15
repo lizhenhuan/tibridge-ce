@@ -135,6 +135,8 @@ def map_type(sql_type, family):
         if args:
             return f"DATETIME({min(num(0, 0), 6)})"
         return "DATETIME"
+    if base in ("geometry", "geography"):
+        return "LONGTEXT"
     if base in ("json", "jsonb"):
         return "JSON"
     if base in ("uuid", "uniqueidentifier"):
@@ -196,6 +198,8 @@ def build_ddl(table, dialect, target, source_dialect=None):
                     typ = "DATETIME(6)"
                 elif typ.startswith("TIME"):
                     typ = "TIME(6)"
+                elif src_base in ("geometry", "geography"):
+                    typ = "TEXT"
             if source_dialect == "oracle":
                 if src_base in ("int", "integer", "smallint", "int4"):
                     # Oracle INTEGER/INT are NUMBER(38)
@@ -205,6 +209,11 @@ def build_ddl(table, dialect, target, source_dialect=None):
                     if ps and (ps[1] or 0) == 0:
                         p = max(ps[0] or 18, 1)
                         typ = "BIGINT" if p <= 18 else f"DECIMAL({p},0)"
+                elif typ == "DATE" or typ.startswith("DATETIME"):
+                    # Oracle DATE always carries a time component
+                    typ = "DATETIME(6)"
+                elif src_base in ("float", "binary_float", "binary_double"):
+                    typ = "DOUBLE"
             col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
             if is_stringish(col) and col_base not in ("enum", "set") and typ.upper().split("(")[0] not in ("JSON",):
                 typ = typ + " COLLATE utf8mb4_bin"
@@ -212,6 +221,10 @@ def build_ddl(table, dialect, target, source_dialect=None):
             typ = col["sql_type"].strip()
             if not typ:
                 return None
+            if dialect == "postgres":
+                cbase = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+                if cbase in ("geometry", "geography"):
+                    typ = "TEXT"
             if dialect == "mysql":
                 typ = re.sub(r"\bAUTO_INCREMENT\b", "", typ, flags=re.I).strip()
                 if typ.upper() == "SERIAL":
@@ -310,6 +323,18 @@ def _decimal_literal(profile, p, s):
     return None
 
 
+def _decimal_default(row, p, s):
+    p = max(p or 18, 1)
+    s = max(min(s or 0, 30), 0)
+    int_digits = max(p - s, 0)
+    top = 10 ** min(int_digits, 18) if int_digits > 0 else 1
+    iv = row % top if int_digits > 0 else 0
+    if s == 0:
+        return str(iv)
+    frac = "5" if s == 1 else "25" + "0" * (s - 2)
+    return f"{iv}.{frac}"
+
+
 def literal(family, sql_type, dialect, row, profile=None):
     """A deterministic, type-appropriate SQL literal for one cell.
 
@@ -326,6 +351,14 @@ def literal(family, sql_type, dialect, row, profile=None):
         unsigned = True
     if dialect == "mysql" and base_t == "serial":
         unsigned = True
+    if base_t in ("geometry", "geography"):
+        if profile == "null":
+            return "NULL"
+        return str_literal(str(row), "varchar(64)", dialect)
+    if profile in ("true", "false"):
+        if dialect == "postgres":
+            return "TRUE" if profile == "true" else "FALSE"
+        return "1" if profile == "true" else "0"
     if base_t in ("enum", "set"):
         member = re.search(r"'((?:[^']|'')*)'", sql_type)
         return "'" + (member.group(1) if member else "v") + "'"
@@ -503,6 +536,9 @@ def literal(family, sql_type, dialect, row, profile=None):
     if family == "integer":
         return str(row)
     if family == "decimal":
+        ps = _decimal_ps(sql_type)
+        if ps:
+            return _decimal_default(row, ps[0], ps[1])
         return f"{row}.25"
     if family == "float":
         return f"{row}.5"
@@ -513,6 +549,8 @@ def literal(family, sql_type, dialect, row, profile=None):
             return f"'10:00:0{min(row, 9)}'"
         return f"'2024-01-0{min(row, 9)} 10:00:0{min(row, 9)}'"
     if family == "boolean":
+        if dialect == "postgres":
+            return "TRUE" if row % 2 else "FALSE"
         return str(row % 2)
     if family == "binary":
         return binary_literal(dialect, "00ff")
@@ -520,7 +558,7 @@ def literal(family, sql_type, dialect, row, profile=None):
         if "json" in t:
             return "'{\"a\": 1}'"
         return "'00000000-0000-0000-0000-000000000001'"
-    return str_literal("v", sql_type, dialect)
+    return str_literal(f"v{row}", sql_type, dialect)
 
 
 def str_literal(text, sql_type, dialect):
@@ -542,7 +580,9 @@ def fit_string(text, sql_type):
         return text
     m = TYPE_ARGS.search(t)
     if not m:
-        return text
+        base = t.split("(")[0].strip()
+        limit = 1 if base in ("char", "character", "nchar") else 0
+        return text[:limit] if limit and len(text) > limit else text
     try:
         limit = int(m.group(1).split(",")[0])
     except ValueError:
@@ -555,7 +595,7 @@ def fit_string(text, sql_type):
 def binary_literal(dialect, hexstr):
     if dialect == "mysql":
         return "X'" + hexstr + "'"
-    if dialect == "pg":
+    if dialect in ("pg", "postgres"):
         return "'\\x" + hexstr + "'"
     if dialect == "mssql":
         return "0x" + (hexstr or "00")
@@ -657,6 +697,8 @@ def has_enum_set(table):
 def eligible(table):
     if table["dialect"] not in ("mysql", "postgres"):
         return False
+    if has_spatial(table):
+        return False
     if not table["primary_key"]:
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
@@ -698,7 +740,7 @@ def eligible_external(table):
         return False
     if not IDENT.match(table["table"]) or table["table"] in RESERVED:
         return False
-    if has_mssql_rowversion(table) or has_enum_set(table) or has_mssql_xml(table) or has_oracle_interval(table):
+    if has_mssql_rowversion(table) or has_enum_set(table) or has_mssql_xml(table) or has_oracle_interval(table) or has_spatial(table):
         return False
     for col in table["columns"]:
         if not IDENT.match(col["name"]) or col["name"] in RESERVED:
@@ -719,6 +761,7 @@ FLOW_OPS = {
     "delete_half": ["delete"],
     "insert_two": ["insert_two"],
     "insert_three": ["insert_three"],
+    "update_two": ["update_two"],
     "null_roundtrip": ["null_update"],
 }
 
@@ -748,6 +791,14 @@ def _is_time_only_col(col):
 
 def _mssql_awkward(col):
     return _is_datetime_col(col) or _is_uuid_col(col) or _is_time_only_col(col)
+
+
+def has_spatial(table):
+    for col in table["columns"]:
+        base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
+        if base in ("geometry", "geography"):
+            return True
+    return False
 
 
 def has_oracle_interval(table):
@@ -832,6 +883,8 @@ def build_queries(table):
                 return f"to_char({name}, 'YYYY-MM-DD HH24:MI:SS.US') AS {name}"
             if base == "time" or base.startswith("time "):
                 return f"to_char({name}, 'HH24:MI:SS.US') AS {name}"
+            if base in ("char", "character", "bpchar"):
+                return f"rtrim({name}) AS {name}"
             return name
         exprs = [pg_src_expr(c) for c in table["columns"]]
         source_query = None
@@ -840,7 +893,18 @@ def build_queries(table):
         return query, source_query, len(names)
     exprs = [sql_ident(dialect, c["name"]) for c in table["columns"]]
     query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {', '.join(sql_ident(dialect, p) for p in table['primary_key'])}"
-    return query, None, len(exprs)
+    source_query = None
+    if dialect == "oracle":
+        def ora_expr(c):
+            base = _base(c)
+            name = c["name"]
+            if base == "date" or base.startswith("timestamp") or base in ("timestamptz",):
+                return f"to_char({name}, 'YYYY-MM-DD HH24:MI:SS.FF6') AS {name}"
+            return name
+        oexprs = [ora_expr(c) for c in table["columns"]]
+        if any(e != c["name"] for e, c in zip(oexprs, table["columns"])):
+            source_query = f"SELECT {', '.join(oexprs)} FROM {tbl} ORDER BY {pk_order}"
+    return query, source_query, len(exprs)
 
 
 def oracle_terminate(case):
@@ -957,6 +1021,18 @@ def export_table_cases(table, route_id, source):
                 inc.append(row_values(table, dialect, rows + 2))
                 probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 1)}) + "
                          f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(rows + 2)})")
+                expect = "2"
+            elif opset == {"update_two"}:
+                upd1 = pick_update(rows + 7)
+                col = update_col or next((c for c in non_pk_cols if c["family"] == "string"), None)
+                if upd1 is None or col is None:
+                    return
+                col, newval1 = upd1
+                newval2 = literal(col["family"], col["sql_type"], dialect, rows + 8)
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval1} WHERE {sql_ident(dialect, pk0)} = {pk_value(1)}")
+                inc.append(f"UPDATE {table_q} SET {sql_ident(dialect, col['name'])} = {newval2} WHERE {sql_ident(dialect, pk0)} = {pk_value(2)}")
+                probe = (f"SELECT (SELECT COUNT(*) FROM {tq} WHERE {pk_cond(1)} AND {val_cond(col['name'], newval1)}) + "
+                         f"(SELECT COUNT(*) FROM {tq} WHERE {pk_cond(2)} AND {val_cond(col['name'], newval2)})")
                 expect = "2"
             elif opset == {"insert_three"}:
                 inc.append(row_values(table, dialect, rows + 1))

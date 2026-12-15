@@ -47,6 +47,9 @@ def reasons_for(table):
     if ex.has_oracle_interval(table):
         reasons.append("oracle_interval_unsupported")
         return sorted(set(reasons))
+    if ex.has_spatial(table):
+        reasons.append("spatial_unsupported")
+        return sorted(set(reasons))
     ok = ex.eligible(table) if dialect in ("mysql", "postgres") else ex.eligible_external(norm)
     if not ok and not reasons:
         for col in norm["columns"]:
