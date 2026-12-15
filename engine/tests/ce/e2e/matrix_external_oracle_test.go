@@ -30,6 +30,19 @@ const (
 // supplemental logging, and a common user with the LogMiner privileges. It
 // returns the account the applier connects with.
 func prepareOracleLab(ctx context.Context, lab *Compose, port, results string) (*oracleLab, error) {
+	// The image ships with ARCHIVELOG enabled but no archive destination
+	// directory, so redo archives are lost and an early case fails with
+	// "the redo ... is no longer available". Create the directory and pin the
+	// destination before any capture starts.
+	if _, err := lab.Run(ctx, "exec", "-u", "root", "oracle", "sh", "-c",
+		"mkdir -p /opt/oracle/oradata/arch && chown -R oracle:oinstall /opt/oracle/oradata/arch"); err != nil {
+		return nil, fmt.Errorf("prepare oracle archive directory: %w", err)
+	}
+	if _, err := oracleRunSQL(ctx, lab, false,
+		"alter system set log_archive_dest_1='LOCATION=/opt/oracle/oradata/arch' scope=both sid='*';\n"+
+			"alter system set log_archive_dest_state_1=enable scope=both sid='*';"); err != nil {
+		return nil, fmt.Errorf("configure oracle archive destination: %w", err)
+	}
 	mode, err := oracleRunSQL(ctx, lab, false, "select log_mode||'/'||supplemental_log_data_min||'/'||force_logging from v$database;")
 	if err != nil {
 		return nil, fmt.Errorf("read oracle log mode: %w", err)
