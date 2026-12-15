@@ -566,15 +566,23 @@ def str_literal(text, sql_type, dialect):
     t = sql_type.lower()
     if dialect == "mssql" and "nvarchar" not in t and "nchar" not in t and any(ord(c) > 127 for c in text):
         text = "abcd"
-    fitted = fit_string(text, sql_type)
+    fitted = fit_string(text, sql_type, dialect)
     lit = "'" + fitted.replace("'", "''") + "'"
     if dialect == "mssql" and any(ord(c) > 127 for c in fitted):
         lit = "N" + lit
     return lit
 
 
-def fit_string(text, sql_type):
-    """Truncate a string literal to the declared CHAR/VARCHAR length."""
+def _utf16_len(text):
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
+
+
+def fit_string(text, sql_type, dialect=None):
+    """Truncate a string literal to the declared CHAR/VARCHAR length.
+
+    T-SQL NCHAR/NVARCHAR count UTF-16 code units (an emoji is 2), Oracle
+    VARCHAR2(n) without CHAR counts bytes, everything else counts characters.
+    """
     t = sql_type.lower()
     if "char" not in t and "varchar" not in t:
         return text
@@ -587,7 +595,31 @@ def fit_string(text, sql_type):
         limit = int(m.group(1).split(",")[0])
     except ValueError:
         return text
-    if limit > 0 and len(text) > limit:
+    if limit <= 0 or len(text) <= limit and _utf16_len(text) <= limit * 2:
+        if dialect == "mssql" and ("nvarchar" in t or "nchar" in t) and _utf16_len(text) > limit:
+            pass
+        else:
+            return text
+    if dialect == "mssql" and ("nvarchar" in t or "nchar" in t):
+        out = ""
+        for ch in text:
+            if _utf16_len(out + ch) > limit:
+                break
+            out += ch
+        return out
+    if dialect == "oracle" and "varchar2" in t:
+        args_part = t[t.find("("):]
+        if "char" not in args_part:
+            # BYTE semantics
+            out = ""
+            for ch in text:
+                if len((out + ch).encode("utf-8")) > limit:
+                    break
+                out += ch
+            if out == "" and text:
+                return "a"[:limit]
+            return out
+    if len(text) > limit:
         return text[:limit]
     return text
 
