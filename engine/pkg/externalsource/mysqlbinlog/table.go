@@ -76,6 +76,41 @@ type Column struct {
 	PrimaryKey bool
 }
 
+// foldColumnTypeCase lower-cases a column type outside quoted ENUM/SET
+// members. Type names are case-insensitive, but member labels are values:
+// lower-casing them made a target ENUM('M','F') look incompatible with the
+// source label 'M'.
+func foldColumnTypeCase(columnType string) string {
+	var b strings.Builder
+	b.Grow(len(columnType))
+	quoted := false
+	for i := 0; i < len(columnType); i++ {
+		ch := columnType[i]
+		if quoted {
+			b.WriteByte(ch)
+			if ch == '\'' {
+				if i+1 < len(columnType) && columnType[i+1] == '\'' {
+					b.WriteByte('\'')
+					i++
+				} else {
+					quoted = false
+				}
+			}
+			continue
+		}
+		if ch == '\'' {
+			quoted = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
 var integerDisplayWidth = regexp.MustCompile(`^(tinyint|smallint|mediumint|int|bigint)\([0-9]+\)( unsigned)?$`)
 
 // StorageType removes the optional display width of an ordinary integer.
@@ -270,7 +305,7 @@ func (t *Table) describe(ctx context.Context, db Queryer) error {
 			return errors.WrapError(errors.ErrMySQLQueryError, err)
 		}
 		c.DataType = strings.ToLower(c.DataType)
-		c.ColumnType = strings.ToLower(c.ColumnType)
+		c.ColumnType = foldColumnTypeCase(c.ColumnType)
 		c.Nullable = nullable == "YES"
 		c.PrimaryKey = key == "PRI"
 		index[strings.ToLower(c.Name)] = len(t.Columns)
