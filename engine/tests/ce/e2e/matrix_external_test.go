@@ -302,12 +302,13 @@ func runExternalCase(ctx context.Context, lab *Compose, target *sql.DB, c extern
 			source.Close()
 			return fmt.Errorf("create source schema: %w", err)
 		}
+		// A logical slot outlives a killed applier; drop it in cleanup, which
+		// runs after handle.Stop() and before the pool closes. A separate
+		// defer registered here would run last, after source.Close.
 		cleanup = func() {
+			dropPGSlot(source, pgSlotName(applier))
 			_, _ = source.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 		}
-		// A logical slot outlives a killed applier; without dropping it the
-		// lab hits max_replication_slots after a handful of cases.
-		defer dropPGSlot(source, pgSlotName(applier))
 	case "mssql":
 		var err error
 		source, err = lab.MSSQLPort(ctx, ports.mssql, mssqlCorpusDatabase)
