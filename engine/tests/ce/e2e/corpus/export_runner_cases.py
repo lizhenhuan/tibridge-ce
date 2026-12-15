@@ -585,8 +585,8 @@ def _utf16_len(text):
 def fit_string(text, sql_type, dialect=None):
     """Truncate a string literal to the declared CHAR/VARCHAR length.
 
-    T-SQL NCHAR/NVARCHAR count UTF-16 code units (an emoji is 2), Oracle
-    VARCHAR2(n) without CHAR counts bytes, everything else counts characters.
+    T-SQL NCHAR/NVARCHAR count UTF-16 code units (an emoji is 2); Oracle
+    CHAR/VARCHAR2 without CHAR count bytes; everything else counts characters.
     """
     t = sql_type.lower()
     if "char" not in t and "varchar" not in t:
@@ -600,11 +600,8 @@ def fit_string(text, sql_type, dialect=None):
         limit = int(m.group(1).split(",")[0])
     except ValueError:
         return text
-    if limit <= 0 or len(text) <= limit and _utf16_len(text) <= limit * 2:
-        if dialect == "mssql" and ("nvarchar" in t or "nchar" in t) and _utf16_len(text) > limit:
-            pass
-        else:
-            return text
+    if limit <= 0:
+        return text
     if dialect == "mssql" and ("nvarchar" in t or "nchar" in t):
         out = ""
         for ch in text:
@@ -612,10 +609,10 @@ def fit_string(text, sql_type, dialect=None):
                 break
             out += ch
         return out
-    if dialect == "oracle" and "varchar2" in t:
+    if dialect == "oracle" and "char" in t:
         args_part = t[t.find("("):]
+        unicode_semantics = "nvarchar2" in t or "nchar" in t or "char" in args_part.replace("varchar2", "").replace("char(", "")
         if "char" not in args_part:
-            # BYTE semantics
             out = ""
             for ch in text:
                 if len((out + ch).encode("utf-8")) > limit:
@@ -1045,6 +1042,17 @@ def export_table_cases(table, route_id, source):
                 val = "NULL"
             else:
                 val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
+            if col["name"] == pk0:
+                # a PK boundary value must not collide with another generated row's key
+                taken = {pk_value(r) for r in range(2, rows + 2)}
+                if val in taken:
+                    try:
+                        shifted = str(int(float(val)) + 10)
+                    except ValueError:
+                        return
+                    if shifted in taken or shifted == pk_value(1):
+                        return
+                    val = shifted
             probe_val = val[1:] if val.startswith("N'") else val
             if dialect == "postgres" and col["family"] == "binary":
                 # pg bytea literal '\x00ff' is not valid TiDB hex; probe uses X'00ff'
