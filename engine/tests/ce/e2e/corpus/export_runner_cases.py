@@ -15,6 +15,7 @@ non-TiDB targets) are still written so the pilot ratio can be reviewed; the
 runner skips them explicitly.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -547,11 +548,12 @@ def literal(family, sql_type, dialect, row, profile=None):
     if family == "float":
         return f"{row}.5"
     if family == "temporal":
+        day = (datetime.date(2024, 1, 1) + datetime.timedelta(days=max(row - 1, 0))).isoformat()
         if base_t == "date" or (t.startswith("date") and "time" not in t):
-            return f"'2024-01-0{min(row, 9)}'"
+            return f"'{day}'"
         if base_t == "time" or (t.startswith("time") and "stamp" not in t and "datetime" not in t):
-            return f"'10:00:0{min(row, 9)}'"
-        return f"'2024-01-0{min(row, 9)} 10:00:0{min(row, 9)}'"
+            return f"'10:00:{row % 60:02d}'"
+        return f"'{day} 10:00:{row % 60:02d}'"
     if family == "boolean":
         if dialect == "postgres":
             return "TRUE" if row % 2 else "FALSE"
@@ -972,16 +974,44 @@ def export_table_cases(table, route_id, source):
     pk0 = pk[0]
     pk_col = next(c for c in table["columns"] if c["name"] == pk0)
 
+    def _oracle_temporal_wrap(obase, val):
+        if obase == "date":
+            return "DATE " + val
+        if obase.startswith("timestamp") or obase == "datetime":
+            return "TIMESTAMP " + val
+        return val
+
     def pk_value(row):
         if pk_col["family"] in ("integer", "decimal", "float"):
             return str(row)
         if pk_col["family"] == "binary":
             return binary_literal(dialect, f"{row:02x}")
+        if pk_col["family"] == "temporal":
+            val = literal("temporal", pk_col["sql_type"], dialect, row)
+            if dialect == "oracle":
+                obase = pk_col["sql_type"].lower().split("(")[0].strip()
+                return _oracle_temporal_wrap(obase, val)
+            return val
         return "'" + string_pk_token(row, pk_col["sql_type"]) + "'"
 
     def pk_probe_value(row):
         if pk_col["family"] == "binary":
             return f"X'{row:02x}'"
+        if pk_col["family"] == "temporal":
+            v = literal("temporal", pk_col["sql_type"], "mysql", row)
+            inner = v[1:-1]
+            base = pk_col["sql_type"].lower().split("(")[0].strip()
+            if " " not in inner:
+                if dialect == "oracle":
+                    # Oracle DATE targets DATETIME(6); probe uses datetime text
+                    inner += " 00:00:00.000000"
+            elif "." not in inner:
+                fsp = _target_fsp(pk_col["sql_type"], "temporal", dialect)
+                if dialect in ("oracle", "postgres") and base.startswith("timestamp"):
+                    fsp = 6
+                if fsp > 0:
+                    inner += "." + "0" * fsp
+            return "'" + inner + "'"
         return pk_value(row)
 
     rows = 5
