@@ -200,6 +200,8 @@ def build_ddl(table, dialect, target, source_dialect=None):
                     typ = "TIME(6)"
                 elif src_base in ("geometry", "geography"):
                     typ = "TEXT"
+                elif src_base in ("numeric", "decimal", "dec") and not TYPE_ARGS.search(st):
+                    typ = "DECIMAL(65,30)"
             if source_dialect == "oracle":
                 if src_base in ("int", "integer", "smallint", "int4"):
                     # Oracle INTEGER/INT are NUMBER(38)
@@ -212,7 +214,10 @@ def build_ddl(table, dialect, target, source_dialect=None):
                 elif typ == "DATE" or typ.startswith("DATETIME"):
                     # Oracle DATE always carries a time component
                     typ = "DATETIME(6)"
-                elif src_base in ("float", "binary_float", "binary_double"):
+                elif src_base == "float":
+                    # Oracle FLOAT is in the NUMBER family (unbounded scale)
+                    typ = "DECIMAL(65,30)"
+                elif src_base in ("binary_float", "binary_double"):
                     typ = "DOUBLE"
             col_base = col["sql_type"].lower().split("(")[0].strip().strip('[]"`')
             if is_stringish(col) and col_base not in ("enum", "set") and typ.upper().split("(")[0] not in ("JSON",):
@@ -917,6 +922,10 @@ def build_queries(table):
                 return f"to_char({name}, 'HH24:MI:SS.US') AS {name}"
             if base in ("char", "character", "bpchar"):
                 return f"rtrim({name}) AS {name}"
+            if base == "date":
+                return f"to_char({name}, 'YYYY-MM-DD') AS {name}"
+            if base in ("numeric", "decimal", "dec") and not TYPE_ARGS.search(c["sql_type"].lower()):
+                return f"CAST(CAST({name} AS NUMERIC(65,30)) AS text) AS {name}"
             return name
         exprs = [pg_src_expr(c) for c in table["columns"]]
         source_query = None
