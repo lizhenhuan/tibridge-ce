@@ -492,10 +492,9 @@ def literal(family, sql_type, dialect, row, profile=None):
         m = TYPE_ARGS.search(t)
         n = 64
         if m:
-            try:
-                n = max(1, min(int(m.group(1).split(",")[0]), 64))
-            except ValueError:
-                n = 64
+            mm = re.match(r"\s*(\d+)", m.group(1).split(",")[0])
+            if mm:
+                n = max(1, min(int(mm.group(1)), 64))
         return str_literal("x" * n, sql_type, dialect)
     if base_t == "date" or (t.startswith("date") and "time" not in t):
         if profile == "epoch":
@@ -596,10 +595,10 @@ def fit_string(text, sql_type, dialect=None):
         base = t.split("(")[0].strip()
         limit = 1 if base in ("char", "character", "nchar") else 0
         return text[:limit] if limit and len(text) > limit else text
-    try:
-        limit = int(m.group(1).split(",")[0])
-    except ValueError:
+    mm = re.match(r"\s*(\d+)", m.group(1).split(",")[0])
+    if not mm:
         return text
+    limit = int(mm.group(1))
     if limit <= 0:
         return text
     if dialect == "mssql" and ("nvarchar" in t or "nchar" in t):
@@ -1054,6 +1053,9 @@ def export_table_cases(table, route_id, source):
                         return
                     val = shifted
             probe_val = val[1:] if val.startswith("N'") else val
+            if dialect == "oracle" and col["family"] == "binary":
+                if val.startswith("HEXTORAW('") and val.endswith("')"):
+                    probe_val = "X'" + val[len("HEXTORAW('"):-2] + "'"
             if dialect == "postgres" and col["family"] == "binary":
                 # pg bytea literal '\x00ff' is not valid TiDB hex; probe uses X'00ff'
                 if len(val) >= 3 and val[0] == "'" and val[1] == chr(92) and val[2] == "x" and val.endswith("'"):
