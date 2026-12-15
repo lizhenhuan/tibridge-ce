@@ -1046,6 +1046,10 @@ def export_table_cases(table, route_id, source):
             else:
                 val = literal(col["family"], col["sql_type"], dialect, 1, profile=prof)
             probe_val = val[1:] if val.startswith("N'") else val
+            if dialect == "postgres" and col["family"] == "binary":
+                # pg bytea literal '\x00ff' is not valid TiDB hex; probe uses X'00ff'
+                if len(val) >= 3 and val[0] == "'" and val[1] == chr(92) and val[2] == "x" and val.endswith("'"):
+                    probe_val = "X'" + val[3:-1] + "'"
             setup[0] = row_values(table, dialect, 1, overrides={col["name"]: val})
             inc.append(row_values(table, dialect, rows + 1))
             if col["name"] == pk0:
