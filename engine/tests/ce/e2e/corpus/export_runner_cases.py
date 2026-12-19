@@ -930,7 +930,18 @@ def build_queries(table):
         if any(e != c["name"] for e, c in zip(exprs, table["columns"])):
             source_query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {pk_order}"
         return query, source_query, len(names)
-    exprs = [sql_ident(dialect, c["name"]) for c in table["columns"]]
+    def column_expr(c):
+        name = sql_ident(dialect, c["name"])
+        if dialect == "mysql" and c["family"] == "float":
+            # MySQL's text protocol prints FLOAT with six significant digits
+            # ("1.04858e+06") while TiDB prints the shortest round-trip form
+            # ("1.048576e+06") even though the stored value is identical. Read
+            # a fixed-point DECIMAL(30,10) literal that holds every generated
+            # float boundary exactly, so both servers emit the same text.
+            return f"CAST({name} AS DECIMAL(30,10)) AS {name}"
+        return name
+
+    exprs = [column_expr(c) for c in table["columns"]]
     query = f"SELECT {', '.join(exprs)} FROM {tbl} ORDER BY {', '.join(sql_ident(dialect, p) for p in table['primary_key'])}"
     source_query = None
     if dialect == "oracle":
